@@ -1,0 +1,130 @@
+[
+  {
+    "id": "excel_5",
+    "name": "TOTEN MAIONESE",
+    "category": "Marketing",
+    "quantity": 2,
+    "unit": "pcs",
+    "status": "Available"
+  },
+  {
+    "id": "excel_6",
+    "name": "TOTEN KETCHUP",
+    "category": "Marketing",
+    "quantity": 2,
+    "unit": "pcs",
+    "status": "Available"
+  },
+  {
+    "id": "excel_7",
+    "name": "BACKPACKS / MOPCHILAS",
+    "category": "Marketing",
+    "quantity": 900,
+    "unit": "pcs",
+    "status": "Available"
+  },
+  {
+    "id": "excel_8",
+    "name": "PULA PULA MEDIO",
+    "category": "Marketing",
+    "quantity": 4,
+    "unit": "pcs",
+    "status": "Available"
+  },
+  {
+    "id": "excel_9",
+    "name": "PULA PULA GRANDE",
+    "category": "Marketing",
+    "quantity": 1,
+    "unit": "pcs",
+    "status": "Available"
+  },
+  {
+    "id": "excel_10",
+    "name": "TOTEN MILK",
+    "category": "Marketing",
+    "quantity": 1,
+    "unit": "pcs",
+    "status": "Available"
+  },
+  {
+    "id": "excel_11",
+    "name": "Rolap GULKIS",
+    "category": "Marketing",
+    "quantity": 2,
+    "unit": "pcs",
+    "status": "Available"
+  },
+  {
+    "id": "excel_12",
+    "name": "ROLAP UAMI",
+    "category": "Marketing",
+    "quantity": 2,
+    "unit": "pcs",
+    "status": "Available"
+  },
+  {
+    "id": "excel_13",
+    "name": "ROLAP GULKIS AGRI",
+    "category": "Marketing",
+    "quantity": 1,
+    "unit": "pcs",
+    "status": "Available"
+  },
+  {
+    "id": "excel_14",
+    "name": "T-sherts",
+    "category": "Marketing",
+    "quantity": 600,
+    "unit": "pcs",
+    "status": "Available"
+  },
+  {
+    "id": "excel_15",
+    "name": "DISPLAY COUNTER KID",
+    "category": "Marketing",
+    "quantity": 1,
+    "unit": "pcs",
+    "status": "Available"
+  },
+  {
+    "id": "excel_16",
+    "name": "DISPLAY COUNTER (MIO./KETCHUP)",
+    "category": "Marketing",
+    "quantity": 2,
+    "unit": "pcs",
+    "status": "Available"
+  },
+  {
+    "id": "excel_17",
+    "name": "COLORING BOOKS / LIVRO DE COLORIR",
+    "category": "Marketing",
+    "quantity": 0,
+    "unit": "pcs",
+    "status": "Out of Stock"
+  },
+  {
+    "id": "excel_18",
+    "name": "KEY HOLDER / PORTA CHAVES",
+    "category": "Marketing",
+    "quantity": 180,
+    "unit": "pcs",
+    "status": "Available"
+  },
+  {
+    "id": "excel_19",
+    "name": "HATS / CHAPEUS",
+    "category": "Marketing",
+    "quantity": 50,
+    "unit": "pcs",
+    "status": "Available"
+  },
+  {
+    "id": "excel_20",
+    "name": "BACKDROOP GULKIS",
+    "category": "Marketing",
+    "quantity": 1,
+    "unit": "pcs",
+    "status": "Available"
+  }
+]
