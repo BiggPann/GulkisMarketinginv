@@ -1,10 +1,9 @@
 import express from 'express';
 import cors from 'cors';
 import pg from 'pg';
-import sqlite3 from 'sqlite3';
-import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import fs from 'fs';
 
 const { Pool } = pg;
 
@@ -17,10 +16,9 @@ const PORT = process.env.PORT || 3000;
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 
-// DATABASE SETUP (Hybrid: Postgres for Cloud, SQLite for Local)
 const isCloud = !!process.env.DATABASE_URL;
 
-let queryDB; // Universal query function
+let queryDB; 
 
 if (isCloud) {
   console.log('Detected DATABASE_URL. Using PostgreSQL (Cloud Mode).');
@@ -29,9 +27,7 @@ if (isCloud) {
     ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false
   });
 
-  // Postgres Universal Query Wrapper
   queryDB = async (sql, params = []) => {
-    // Convert SQLite syntax (?) to Postgres syntax ($1, $2, etc)
     let pgSql = sql;
     let i = 1;
     while (pgSql.includes('?')) {
@@ -42,27 +38,32 @@ if (isCloud) {
     return rows;
   };
 } else {
-  console.log('No DATABASE_URL found. Falling back to SQLite (Local Mode).');
-  const dbPath = path.join(__dirname, 'inventory.sqlite');
-  const db = new sqlite3.Database(dbPath, (err) => {
-    if (err) console.error('Error opening SQLite DB', err.message);
-  });
-
-  // SQLite Universal Query Wrapper
-  queryDB = (sql, params = []) => {
-    return new Promise((resolve, reject) => {
-      if (sql.trim().toUpperCase().startsWith('SELECT')) {
-        db.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows));
-      } else {
-        db.run(sql, params, function (err) { err ? reject(err) : resolve(this) });
-      }
+  console.log('No DATABASE_URL found. Attempting to fall back to SQLite (Local Mode).');
+  try {
+    const sqlite3 = (await import('sqlite3')).default;
+    const dbPath = path.join(__dirname, 'inventory.sqlite');
+    const db = new sqlite3.Database(dbPath, (err) => {
+      if (err) console.error('Error opening SQLite DB', err.message);
     });
-  };
+
+    queryDB = (sql, params = []) => {
+      return new Promise((resolve, reject) => {
+        if (sql.trim().toUpperCase().startsWith('SELECT')) {
+          db.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows));
+        } else {
+          db.run(sql, params, function (err) { err ? reject(err) : resolve(this) });
+        }
+      });
+    };
+  } catch (err) {
+    queryDB = async () => {
+      throw new Error("Database not configured! Please set the DATABASE_URL environment variable.");
+    };
+  }
 }
 
 const initDB = async () => {
   try {
-    // Create Items
     await queryDB(`
       CREATE TABLE IF NOT EXISTS items (
         id TEXT PRIMARY KEY,
@@ -76,7 +77,6 @@ const initDB = async () => {
       )
     `);
     
-    // Create Events
     await queryDB(`
       CREATE TABLE IF NOT EXISTS events (
         id TEXT PRIMARY KEY,
@@ -92,7 +92,6 @@ const initDB = async () => {
       )
     `);
 
-    // Create Users
     await queryDB(`
       CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY,
@@ -105,14 +104,12 @@ const initDB = async () => {
     const users = await queryDB("SELECT count(*) as count FROM users");
     const count = parseInt(users[0]?.count || 0);
     if (count === 0) {
-      // In SQLite, this might throw unique constraint if running concurrently, but it's fine for init
       try {
         await queryDB("INSERT INTO users (id, username, password, role) VALUES (?, ?, ?, ?)", [Date.now().toString(), 'admin', 'admin', 'admin']);
         await queryDB("INSERT INTO users (id, username, password, role) VALUES (?, ?, ?, ?)", [(Date.now()+1).toString(), 'viewer', 'viewer', 'viewer']);
       } catch(e) {}
     }
 
-    // Create Categories
     await queryDB(`
       CREATE TABLE IF NOT EXISTS categories (
         name TEXT PRIMARY KEY
@@ -126,11 +123,9 @@ const initDB = async () => {
       for (const cat of defaults) {
         try {
           await queryDB("INSERT INTO categories (name) VALUES (?)", [cat]);
-        } catch(e) {} // Ignore unique constraint errors
+        } catch(e) {} 
       }
     }
-    
-    console.log('Database initialized successfully.');
   } catch (err) {
     console.error('Error initializing database', err);
   }
@@ -138,7 +133,7 @@ const initDB = async () => {
 
 initDB();
 
-// --- USERS API ---
+// --- API ROUTES ---
 app.post('/api/login', async (req, res) => {
   const { username, password } = req.body;
   try {
@@ -184,8 +179,6 @@ app.delete('/api/users/:id', async (req, res) => {
   }
 });
 
-// --- ITEMS API ---
-
 app.get('/api/items', async (req, res) => {
   try {
     const rows = await queryDB("SELECT * FROM items");
@@ -226,8 +219,6 @@ app.delete('/api/items/:id', async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
-
-// --- EVENTS API ---
 
 app.get('/api/events', async (req, res) => {
   try {
@@ -333,7 +324,6 @@ app.delete('/api/events/:id', async (req, res) => {
   }
 });
 
-// --- CATEGORIES API ---
 app.get('/api/categories', async (req, res) => {
   try {
     const rows = await queryDB("SELECT name FROM categories ORDER BY name");
@@ -363,15 +353,19 @@ app.delete('/api/categories/:name', async (req, res) => {
   }
 });
 
-// Serve static assets in production
-const distPath = path.join(__dirname, 'dist');
-if (fs.existsSync(distPath)) {
-  app.use(express.static(distPath));
-  app.use((req, res) => {
-    res.sendFile(path.join(distPath, 'index.html'));
+// Serve static assets locally (Vercel Serverless Function ignores this block)
+if (process.env.NODE_ENV !== 'production' && !process.env.VERCEL) {
+  const distPath = path.join(__dirname, 'dist');
+  if (fs.existsSync(distPath)) {
+    app.use(express.static(distPath));
+    app.use((req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+  app.listen(PORT, () => {
+    console.log(`Server running on port ${PORT}`);
   });
 }
 
-app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
-});
+// Export the Express app for Vercel
+export default app;
