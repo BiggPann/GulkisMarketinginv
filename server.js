@@ -1,306 +1,220 @@
 import express from 'express';
 import cors from 'cors';
-import pg from 'pg';
+import { createClient } from '@supabase/supabase-js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
-import dns from 'dns';
-
-if (dns.setDefaultResultOrder) {
-  dns.setDefaultResultOrder('ipv4first');
-}
-
-const { Pool } = pg;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-const PORT = process.env.PORT || 8080;
+const PORT = process.env.PORT || 3000;
 
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 
-const connectionString = process.env.DATABASE_URL || process.env.POSTGRES_URL;
-const isCloud = !!(connectionString || process.env.PGHOST);
+// ─── Supabase Client Setup ───────────────────────────────────────────────────
+const SUPABASE_URL  = process.env.SUPABASE_URL;
+const SUPABASE_KEY  = process.env.SUPABASE_SERVICE_KEY;
 
-let queryDB;
-
-if (isCloud) {
-  console.log('Detected cloud database. Using PostgreSQL.');
-  
-  let poolConfig;
-  if (process.env.PGHOST) {
-    poolConfig = {
-      host: process.env.PGHOST,
-      user: process.env.PGUSER || 'postgres',
-      password: process.env.PGPASSWORD,
-      database: process.env.PGDATABASE || 'postgres',
-      port: parseInt(process.env.PGPORT || '5432'),
-      ssl: { rejectUnauthorized: false }
-    };
-  } else {
-    poolConfig = {
-      connectionString: connectionString,
-      ssl: { rejectUnauthorized: false }
-    };
-  }
-
-  const pool = new Pool(poolConfig);
-
-  queryDB = async (sql, params = []) => {
-    let pgSql = sql;
-    let i = 1;
-    while (pgSql.includes('?')) {
-      pgSql = pgSql.replace('?', `$${i}`);
-      i++;
-    }
-    const { rows } = await pool.query(pgSql, params);
-    return rows;
-  };
-} else {
-  console.log('No cloud database configured.');
-  queryDB = async () => {
-    throw new Error("Database not configured! Please set DATABASE_URL or PGHOST in environment variables.");
-  };
+if (!SUPABASE_URL || !SUPABASE_KEY) {
+  console.error('FATAL: SUPABASE_URL and SUPABASE_SERVICE_KEY env vars must be set!');
 }
 
-// Ensure DB schema is created before any request is processed
-let isDbInitialized = false;
-let dbInitPromise = null;
+const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+
+// ─── DB Init (runs once on cold start) ───────────────────────────────────────
+let dbReady = false;
 
 const ensureDB = async () => {
-  if (isDbInitialized) return;
-  if (!dbInitPromise) {
-    dbInitPromise = (async () => {
-      await queryDB(`
-        CREATE TABLE IF NOT EXISTS items (
-          id TEXT PRIMARY KEY,
-          name TEXT,
-          category TEXT,
-          quantity INTEGER,
-          unit TEXT,
-          status TEXT,
-          expiryDate TEXT,
-          image TEXT
-        )
-      `);
+  if (dbReady) return;
 
-      await queryDB(`
-        CREATE TABLE IF NOT EXISTS events (
-          id TEXT PRIMARY KEY,
-          type TEXT DEFAULT 'Events and Actionables',
-          name TEXT,
-          fromDate TEXT,
-          toDate TEXT,
-          holdFromDate TEXT,
-          holdToDate TEXT,
-          location TEXT,
-          deployedItems TEXT,
-          consumedItems TEXT
-        )
-      `);
+  // Run raw SQL via supabase rpc so we can CREATE TABLE IF NOT EXISTS
+  const tables = [
+    `CREATE TABLE IF NOT EXISTS items (
+      id TEXT PRIMARY KEY,
+      name TEXT,
+      category TEXT,
+      quantity INTEGER,
+      unit TEXT,
+      status TEXT,
+      "expiryDate" TEXT,
+      image TEXT
+    )`,
+    `CREATE TABLE IF NOT EXISTS events (
+      id TEXT PRIMARY KEY,
+      type TEXT DEFAULT 'Events and Actionables',
+      name TEXT,
+      "fromDate" TEXT,
+      "toDate" TEXT,
+      "holdFromDate" TEXT,
+      "holdToDate" TEXT,
+      location TEXT,
+      "deployedItems" TEXT,
+      "consumedItems" TEXT
+    )`,
+    `CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      username TEXT UNIQUE,
+      password TEXT,
+      role TEXT
+    )`,
+    `CREATE TABLE IF NOT EXISTS categories (
+      name TEXT PRIMARY KEY
+    )`,
+  ];
 
-      await queryDB(`
-        CREATE TABLE IF NOT EXISTS users (
-          id TEXT PRIMARY KEY,
-          username TEXT UNIQUE,
-          password TEXT,
-          role TEXT
-        )
-      `);
-
-      const users = await queryDB("SELECT count(*) as count FROM users");
-      const count = parseInt(users[0]?.count || 0);
-      if (count === 0) {
-        try {
-          await queryDB("INSERT INTO users (id, username, password, role) VALUES (?, ?, ?, ?)", [Date.now().toString(), 'admin', 'admin', 'admin']);
-          await queryDB("INSERT INTO users (id, username, password, role) VALUES (?, ?, ?, ?)", [(Date.now() + 1).toString(), 'viewer', 'viewer', 'viewer']);
-        } catch (e) {}
-      }
-
-      await queryDB(`
-        CREATE TABLE IF NOT EXISTS categories (
-          name TEXT PRIMARY KEY
-        )
-      `);
-
-      const cats = await queryDB("SELECT count(*) as count FROM categories");
-      const catCount = parseInt(cats[0]?.count || 0);
-      if (catCount === 0) {
-        const defaults = ['Event Assets', 'Gifts and Giveaways', 'Point of Sale (POS items)', 'Promotional Merchandise', 'Games and Play Structures'];
-        for (const cat of defaults) {
-          try {
-            await queryDB("INSERT INTO categories (name) VALUES (?)", [cat]);
-          } catch (e) {}
-        }
-      }
-      isDbInitialized = true;
-      console.log('Database initialized successfully.');
-    })();
+  for (const sql of tables) {
+    const { error } = await supabase.rpc('exec_sql', { query: sql }).catch(() => ({ error: 'rpc not available' }));
+    // If rpc not available we rely on tables already existing in Supabase dashboard
   }
-  await dbInitPromise;
+
+  // Seed default users
+  const { data: users } = await supabase.from('users').select('id').limit(1);
+  if (!users || users.length === 0) {
+    await supabase.from('users').insert([
+      { id: Date.now().toString(),       username: 'admin',  password: 'admin',  role: 'admin'  },
+      { id: (Date.now()+1).toString(),   username: 'viewer', password: 'viewer', role: 'viewer' },
+    ]);
+  }
+
+  // Seed default categories
+  const { data: cats } = await supabase.from('categories').select('name').limit(1);
+  if (!cats || cats.length === 0) {
+    const defaults = ['Event Assets', 'Gifts and Giveaways', 'Point of Sale (POS items)', 'Promotional Merchandise', 'Games and Play Structures'];
+    await supabase.from('categories').insert(defaults.map(n => ({ name: n })));
+  }
+
+  dbReady = true;
+  console.log('Database ready.');
 };
 
-const router = express.Router();
-
-// Router Middleware
-router.use(async (req, res, next) => {
-  try {
-    await ensureDB();
-    next();
-  } catch (err) {
-    console.error("DB Initialization Middleware Error:", err);
-    res.status(500).json({ error: "Database error: " + err.message });
-  }
+// ─── Middleware ───────────────────────────────────────────────────────────────
+app.use('/api', async (req, res, next) => {
+  try { await ensureDB(); next(); }
+  catch (err) { res.status(500).json({ error: 'DB init failed: ' + err.message }); }
 });
 
-// --- USERS API ---
-router.post('/login', async (req, res) => {
+// ─── AUTH ─────────────────────────────────────────────────────────────────────
+app.post('/api/login', async (req, res) => {
   const { username, password } = req.body;
-  try {
-    const rows = await queryDB("SELECT id, username, role FROM users WHERE username = ? AND password = ?", [username, password]);
-    if (rows && rows.length > 0) {
-      res.json({ success: true, user: rows[0] });
-    } else {
-      res.status(401).json({ error: 'Invalid username or password' });
-    }
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+  const { data, error } = await supabase
+    .from('users')
+    .select('id, username, role')
+    .eq('username', username)
+    .eq('password', password)
+    .single();
+  if (error || !data) return res.status(401).json({ error: 'Invalid username or password' });
+  res.json({ success: true, user: data });
 });
 
-router.get('/users', async (req, res) => {
-  try {
-    const rows = await queryDB("SELECT id, username, role FROM users");
-    res.json(rows);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+// ─── USERS ────────────────────────────────────────────────────────────────────
+app.get('/api/users', async (req, res) => {
+  const { data, error } = await supabase.from('users').select('id, username, role');
+  if (error) return res.status(500).json({ error: error.message });
+  res.json(data);
 });
 
-router.post('/users', async (req, res) => {
+app.post('/api/users', async (req, res) => {
   const { username, password, role } = req.body;
   const id = Date.now().toString();
-  try {
-    await queryDB("INSERT INTO users (id, username, password, role) VALUES (?, ?, ?, ?)", [id, username, password, role]);
-    const rows = await queryDB("SELECT id, username, role FROM users WHERE id = ?", [id]);
-    res.json(rows[0]);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+  const { data, error } = await supabase.from('users').insert([{ id, username, password, role }]).select('id, username, role').single();
+  if (error) return res.status(500).json({ error: error.message });
+  res.json(data);
 });
 
-router.delete('/users/:id', async (req, res) => {
-  const { id } = req.params;
-  try {
-    await queryDB("DELETE FROM users WHERE id = ?", [id]);
-    res.json({ message: 'User deleted successfully' });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+app.delete('/api/users/:id', async (req, res) => {
+  const { error } = await supabase.from('users').delete().eq('id', req.params.id);
+  if (error) return res.status(500).json({ error: error.message });
+  res.json({ message: 'User deleted successfully' });
 });
 
-// --- ITEMS API ---
-router.get('/items', async (req, res) => {
-  try {
-    const rows = await queryDB("SELECT * FROM items");
-    res.json(rows);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+// ─── ITEMS ────────────────────────────────────────────────────────────────────
+app.get('/api/items', async (req, res) => {
+  const { data, error } = await supabase.from('items').select('*');
+  if (error) return res.status(500).json({ error: error.message });
+  res.json(data);
 });
 
-router.post('/items', async (req, res) => {
+app.post('/api/items', async (req, res) => {
   const { id, name, category, quantity, unit, status, expiryDate, image } = req.body;
   const newId = id || Date.now().toString();
-  try {
-    await queryDB(`INSERT INTO items (id, name, category, quantity, unit, status, expiryDate, image) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [newId, name, category, quantity, unit, status, expiryDate || '', image || '']);
-    res.json({ id: newId, name, category, quantity, unit, status, expiryDate, image });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+  const { data, error } = await supabase
+    .from('items')
+    .insert([{ id: newId, name, category, quantity, unit, status, expiryDate: expiryDate || '', image: image || '' }])
+    .select()
+    .single();
+  if (error) return res.status(500).json({ error: error.message });
+  res.json(data);
 });
 
-router.put('/items/:id', async (req, res) => {
+app.put('/api/items/:id', async (req, res) => {
   const { name, category, quantity, unit, status, expiryDate, image } = req.body;
-  try {
-    await queryDB(`UPDATE items SET name = ?, category = ?, quantity = ?, unit = ?, status = ?, expiryDate = ?, image = ? WHERE id = ?`,
-      [name, category, quantity, unit, status, expiryDate || '', image || '', req.params.id]);
-    res.json({ id: req.params.id, name, category, quantity, unit, status, expiryDate, image });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+  const { data, error } = await supabase
+    .from('items')
+    .update({ name, category, quantity, unit, status, expiryDate: expiryDate || '', image: image || '' })
+    .eq('id', req.params.id)
+    .select()
+    .single();
+  if (error) return res.status(500).json({ error: error.message });
+  res.json(data);
 });
 
-router.delete('/items/:id', async (req, res) => {
-  try {
-    await queryDB(`DELETE FROM items WHERE id = ?`, [req.params.id]);
-    res.json({ deleted: req.params.id });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+app.delete('/api/items/:id', async (req, res) => {
+  const { error } = await supabase.from('items').delete().eq('id', req.params.id);
+  if (error) return res.status(500).json({ error: error.message });
+  res.json({ deleted: req.params.id });
 });
 
-// --- EVENTS API ---
-router.get('/events', async (req, res) => {
+// ─── EVENTS ───────────────────────────────────────────────────────────────────
+app.get('/api/events', async (req, res) => {
   try {
     const today = new Date().toISOString().split('T')[0];
-    const rawEvents = await queryDB("SELECT * FROM events");
-    
-    for (const event of rawEvents) {
-      let shouldDeduct = false;
-      const hDate = event.holdtodate || event.holdToDate;
-      const tDate = event.todate || event.toDate;
+    const { data: rawEvents, error } = await supabase.from('events').select('*');
+    if (error) return res.status(500).json({ error: error.message });
 
-      if (event.type === 'Sales' && hDate && hDate < today) {
-        shouldDeduct = true;
-      } else if (event.type !== 'Sales' && tDate && tDate < today) {
-        shouldDeduct = true;
-      }
-      
-      const dItemsRaw = event.deployeditems || event.deployedItems;
-      const cItemsRaw = event.consumeditems || event.consumedItems;
+    for (const event of rawEvents) {
+      const hDate = event.holdToDate;
+      const tDate = event.toDate;
+      let shouldDeduct =
+        (event.type === 'Sales' && hDate && hDate < today) ||
+        (event.type !== 'Sales' && tDate && tDate < today);
 
       if (shouldDeduct) {
-        let deployed = dItemsRaw ? JSON.parse(dItemsRaw) : [];
-        let consumed = cItemsRaw ? JSON.parse(cItemsRaw) : [];
-        let hasChanges = false;
-        
+        let deployed = event.deployedItems ? JSON.parse(event.deployedItems) : [];
+        let consumed  = event.consumedItems  ? JSON.parse(event.consumedItems)  : [];
+        let changed   = false;
         let newDeployed = [];
+
         for (const di of deployed) {
-          const items = await queryDB("SELECT category FROM items WHERE id = ?", [di.itemId]);
-          if (items && items.length > 0 && (items[0].category === 'Gifts and Giveaways' || items[0].category === 'Promotional Merchandise')) {
-            if (isCloud) {
-              await queryDB("UPDATE items SET quantity = GREATEST(0, quantity - ?) WHERE id = ?", [di.quantity, di.itemId]);
-            } else {
-              await queryDB("UPDATE items SET quantity = MAX(0, quantity - ?) WHERE id = ?", [di.quantity, di.itemId]);
-            }
+          const { data: itemData } = await supabase.from('items').select('category').eq('id', di.itemId).single();
+          if (itemData && (itemData.category === 'Gifts and Giveaways' || itemData.category === 'Promotional Merchandise')) {
+            const { data: cur } = await supabase.from('items').select('quantity').eq('id', di.itemId).single();
+            const newQty = Math.max(0, (cur?.quantity || 0) - di.quantity);
+            await supabase.from('items').update({ quantity: newQty }).eq('id', di.itemId);
             consumed.push({ ...di, consumedDate: today });
-            hasChanges = true;
+            changed = true;
           } else {
             newDeployed.push(di);
           }
         }
-        
-        if (hasChanges) {
-          await queryDB("UPDATE events SET deployedItems = ?, consumedItems = ? WHERE id = ?", 
-            [JSON.stringify(newDeployed), JSON.stringify(consumed), event.id]);
-          event.deployeditems = JSON.stringify(newDeployed);
-          event.consumeditems = JSON.stringify(consumed);
+
+        if (changed) {
+          await supabase.from('events').update({
+            deployedItems: JSON.stringify(newDeployed),
+            consumedItems: JSON.stringify(consumed),
+          }).eq('id', event.id);
+          event.deployedItems = JSON.stringify(newDeployed);
+          event.consumedItems = JSON.stringify(consumed);
         }
       }
     }
-    
+
     const events = rawEvents.map(r => ({
       ...r,
-      fromDate: r.fromdate || r.fromDate,
-      toDate: r.todate || r.toDate,
-      holdFromDate: r.holdfromdate || r.holdFromDate,
-      holdToDate: r.holdtodate || r.holdToDate,
-      deployedItems: (r.deployeditems || r.deployedItems) ? JSON.parse(r.deployeditems || r.deployedItems) : [],
-      consumedItems: (r.consumeditems || r.consumedItems) ? JSON.parse(r.consumeditems || r.consumedItems) : []
+      deployedItems: r.deployedItems ? JSON.parse(r.deployedItems) : [],
+      consumedItems: r.consumedItems  ? JSON.parse(r.consumedItems)  : [],
     }));
     res.json(events);
   } catch (err) {
@@ -308,81 +222,61 @@ router.get('/events', async (req, res) => {
   }
 });
 
-router.post('/events', async (req, res) => {
+app.post('/api/events', async (req, res) => {
   const { id, type, name, fromDate, toDate, holdFromDate, holdToDate, location, deployedItems, consumedItems } = req.body;
-  const newId = id || 'e' + Date.now().toString();
-  const eventType = type || 'Events and Actionables';
-  const deployedItemsStr = JSON.stringify(deployedItems || []);
-  const consumedItemsStr = JSON.stringify(consumedItems || []);
-  
-  try {
-    await queryDB(`INSERT INTO events (id, type, name, fromDate, toDate, holdFromDate, holdToDate, location, deployedItems, consumedItems) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [newId, eventType, name, fromDate, toDate, holdFromDate, holdToDate, location, deployedItemsStr, consumedItemsStr]);
-    res.json({ id: newId, type: eventType, name, fromDate, toDate, holdFromDate, holdToDate, location, deployedItems: deployedItems || [], consumedItems: consumedItems || [] });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+  const row = {
+    id: id || 'e' + Date.now().toString(),
+    type: type || 'Events and Actionables',
+    name, fromDate, toDate, holdFromDate, holdToDate, location,
+    deployedItems: JSON.stringify(deployedItems || []),
+    consumedItems:  JSON.stringify(consumedItems  || []),
+  };
+  const { data, error } = await supabase.from('events').insert([row]).select().single();
+  if (error) return res.status(500).json({ error: error.message });
+  res.json({ ...data, deployedItems: deployedItems || [], consumedItems: consumedItems || [] });
 });
 
-router.put('/events/:id', async (req, res) => {
+app.put('/api/events/:id', async (req, res) => {
   const { type, name, fromDate, toDate, holdFromDate, holdToDate, location, deployedItems, consumedItems } = req.body;
-  const eventType = type || 'Events and Actionables';
-  const deployedItemsStr = JSON.stringify(deployedItems || []);
-  const consumedItemsStr = JSON.stringify(consumedItems || []);
-  
-  try {
-    await queryDB(`UPDATE events SET type = ?, name = ?, fromDate = ?, toDate = ?, holdFromDate = ?, holdToDate = ?, location = ?, deployedItems = ?, consumedItems = ? WHERE id = ?`,
-      [eventType, name, fromDate, toDate, holdFromDate, holdToDate, location, deployedItemsStr, consumedItemsStr, req.params.id]);
-    res.json({ id: req.params.id, type: eventType, name, fromDate, toDate, holdFromDate, holdToDate, location, deployedItems: deployedItems || [], consumedItems: consumedItems || [] });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+  const updates = {
+    type: type || 'Events and Actionables',
+    name, fromDate, toDate, holdFromDate, holdToDate, location,
+    deployedItems: JSON.stringify(deployedItems || []),
+    consumedItems:  JSON.stringify(consumedItems  || []),
+  };
+  const { data, error } = await supabase.from('events').update(updates).eq('id', req.params.id).select().single();
+  if (error) return res.status(500).json({ error: error.message });
+  res.json({ ...data, deployedItems: deployedItems || [], consumedItems: consumedItems || [] });
 });
 
-router.delete('/events/:id', async (req, res) => {
-  try {
-    await queryDB(`DELETE FROM events WHERE id = ?`, [req.params.id]);
-    res.json({ deleted: req.params.id });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+app.delete('/api/events/:id', async (req, res) => {
+  const { error } = await supabase.from('events').delete().eq('id', req.params.id);
+  if (error) return res.status(500).json({ error: error.message });
+  res.json({ deleted: req.params.id });
 });
 
-// --- CATEGORIES API ---
-router.get('/categories', async (req, res) => {
-  try {
-    const rows = await queryDB("SELECT name FROM categories ORDER BY name");
-    res.json(rows.map(r => r.name));
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+// ─── CATEGORIES ───────────────────────────────────────────────────────────────
+app.get('/api/categories', async (req, res) => {
+  const { data, error } = await supabase.from('categories').select('name').order('name');
+  if (error) return res.status(500).json({ error: error.message });
+  res.json(data.map(r => r.name));
 });
 
-router.post('/categories', async (req, res) => {
+app.post('/api/categories', async (req, res) => {
   const { name } = req.body;
   if (!name) return res.status(400).json({ error: 'Name is required' });
-  try {
-    await queryDB("INSERT INTO categories (name) VALUES (?)", [name]);
-    res.json({ name });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+  const { data, error } = await supabase.from('categories').insert([{ name }]).select().single();
+  if (error) return res.status(500).json({ error: error.message });
+  res.json(data);
 });
 
-router.delete('/categories/:name', async (req, res) => {
-  try {
-    await queryDB("DELETE FROM categories WHERE name = ?", [req.params.name]);
-    res.json({ message: 'Category deleted' });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+app.delete('/api/categories/:name', async (req, res) => {
+  const { error } = await supabase.from('categories').delete().eq('name', req.params.name);
+  if (error) return res.status(500).json({ error: error.message });
+  res.json({ message: 'Category deleted' });
 });
 
-// Mount Router on both '/api' and '/'
-app.use('/api', router);
-app.use('/', router);
-
-// Serve static frontend assets (Koyeb / Render / Standalone Node)
+// ─── Static frontend ─────────────────────────────────────────────────────────
 const distPath = path.join(__dirname, 'dist');
 if (fs.existsSync(distPath)) {
   app.use(express.static(distPath));
@@ -392,17 +286,13 @@ if (fs.existsSync(distPath)) {
   });
 }
 
-// Error handling middleware
 app.use((err, req, res, next) => {
-  console.error("Unhandled API Error:", err);
-  res.status(500).json({ error: err.message || "Internal Server Error" });
+  console.error(err);
+  res.status(500).json({ error: err.message });
 });
 
-// Start Node server unless running in Vercel serverless
 if (!process.env.VERCEL) {
-  app.listen(PORT, () => {
-    console.log(`Server running on port ${PORT}`);
-  });
+  app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
 }
 
 export default app;
