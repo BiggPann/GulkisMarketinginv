@@ -18,11 +18,9 @@
     "cors": "^2.8.6",
     "express": "^4.22.2",
     "lucide-react": "^1.21.0",
-    "pg": "^8.22.0",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "react-router-dom": "^7.18.0",
-    "sqlite3": "^6.0.1",
     "vite": "^8.1.0",
     "xlsx": "^0.18.5"
   },
