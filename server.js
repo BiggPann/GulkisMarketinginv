@@ -4,6 +4,12 @@ import pg from 'pg';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
+import dns from 'dns';
+
+// Force IPv4 first in DNS resolution for Node environments
+if (dns.setDefaultResultOrder) {
+  dns.setDefaultResultOrder('ipv4first');
+}
 
 const { Pool } = pg;
 
@@ -54,9 +60,9 @@ if (isCloud) {
     return rows;
   };
 } else {
-  console.log('No cloud database found. Local SQLite mode disabled for Vercel build.');
+  console.log('No cloud database found.');
   queryDB = async () => {
-    throw new Error("Database not configured! Please set PGHOST or DATABASE_URL in Vercel Environment Variables.");
+    throw new Error("Database not configured! Please set DATABASE_URL or PGHOST in Vercel environment variables.");
   };
 }
 
