@@ -2,17 +2,34 @@
 
 const { createClient } = require('@supabase/supabase-js');
 
-// ─── Supabase Client ──────────────────────────────────────────────────────────
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SUPABASE_KEY = process.env.SUPABASE_SERVICE_KEY;
+// ─── Supabase Client (supports all common env var names) ────────────────────────
+const SUPABASE_URL = 
+  process.env.SUPABASE_URL || 
+  process.env.NEXT_PUBLIC_SUPABASE_URL || 
+  process.env.VITE_SUPABASE_URL;
+
+const SUPABASE_KEY = 
+  process.env.SUPABASE_SERVICE_KEY || 
+  process.env.SUPABASE_SERVICE_ROLE_KEY || 
+  process.env.SUPABASE_KEY || 
+  process.env.SUPABASE_ANON_KEY || 
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
 let supabase;
+let initError = null;
+
 try {
   if (!SUPABASE_URL || !SUPABASE_KEY) {
-    throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_KEY environment variables');
+    const missing = [];
+    if (!SUPABASE_URL) missing.push('SUPABASE_URL');
+    if (!SUPABASE_KEY) missing.push('SUPABASE_SERVICE_KEY (or SUPABASE_KEY)');
+    initError = `Missing environment variables: ${missing.join(', ')}`;
+    console.error(initError);
+  } else {
+    supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
   }
-  supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 } catch (err) {
+  initError = err.message;
   console.error('Supabase init error:', err.message);
 }
 
@@ -76,7 +93,12 @@ module.exports = async function handler(req, res) {
   // Guard: supabase not initialised
   if (!supabase) {
     return res.status(500).json({
-      error: 'Supabase client not initialised. Check SUPABASE_URL and SUPABASE_SERVICE_KEY env vars in Vercel.',
+      error: `Supabase client not initialised. ${initError || 'Check environment variables in Vercel.'}`,
+      debug: {
+        has_url: !!SUPABASE_URL,
+        has_key: !!SUPABASE_KEY,
+        env_keys_present: Object.keys(process.env).filter(k => k.includes('SUPABASE') || k.includes('POSTGRES') || k.includes('DATABASE'))
+      }
     });
   }
 
@@ -94,7 +116,7 @@ module.exports = async function handler(req, res) {
     if (!resource || resource === 'health') {
       return res.status(200).json({
         status: 'ok',
-        supabase_url: SUPABASE_URL ? SUPABASE_URL.slice(0, 30) + '...' : 'MISSING',
+        supabase_url: SUPABASE_URL ? SUPABASE_URL.slice(0, 25) + '...' : 'MISSING',
         timestamp: new Date().toISOString(),
       });
     }
