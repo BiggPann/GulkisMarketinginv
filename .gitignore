@@ -25,7 +25,8 @@ dist-ssr
 
 # Secrets and Databases
 .env
-.env.*
+.env.local
+.env.*.local
 *.sqlite
 *.sqlite3
 sqlite_dump.json
