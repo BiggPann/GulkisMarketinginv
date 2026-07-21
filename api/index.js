@@ -1,32 +1,38 @@
-import { createClient } from '@supabase/supabase-js';
+'use strict';
+
+const { createClient } = require('@supabase/supabase-js');
 
 // ─── Supabase Client ──────────────────────────────────────────────────────────
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_KEY;
 
-if (!SUPABASE_URL || !SUPABASE_KEY) {
-  console.error('FATAL: SUPABASE_URL and SUPABASE_SERVICE_KEY env vars must be set!');
+let supabase;
+try {
+  if (!SUPABASE_URL || !SUPABASE_KEY) {
+    throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_KEY environment variables');
+  }
+  supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+} catch (err) {
+  console.error('Supabase init error:', err.message);
 }
 
-const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
-
-// ─── CORS Headers ─────────────────────────────────────────────────────────────
+// ─── CORS ────────────────────────────────────────────────────────────────────
 function setCors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 }
 
-// ─── DB Seeder (safe to call multiple times) ──────────────────────────────────
+// ─── Seed default data on first boot ─────────────────────────────────────────
 let seeded = false;
 async function seedIfNeeded() {
-  if (seeded) return;
+  if (seeded || !supabase) return;
   seeded = true;
   try {
     const { data: users } = await supabase.from('users').select('id').limit(1);
     if (!users || users.length === 0) {
       await supabase.from('users').insert([
-        { id: Date.now().toString(), username: 'admin', password: 'admin', role: 'admin' },
+        { id: Date.now().toString(),       username: 'admin',  password: 'admin',  role: 'admin'  },
         { id: (Date.now() + 1).toString(), username: 'viewer', password: 'viewer', role: 'viewer' },
       ]);
     }
@@ -47,43 +53,55 @@ async function seedIfNeeded() {
 }
 
 // ─── Body Parser ──────────────────────────────────────────────────────────────
-async function parseBody(req) {
+function parseBody(req) {
   return new Promise((resolve) => {
     let data = '';
-    req.on('data', chunk => (data += chunk));
+    req.on('data', chunk => { data += chunk; });
     req.on('end', () => {
-      try {
-        resolve(data ? JSON.parse(data) : {});
-      } catch {
-        resolve({});
-      }
+      try { resolve(data ? JSON.parse(data) : {}); }
+      catch (_) { resolve({}); }
     });
     req.on('error', () => resolve({}));
   });
 }
 
 // ─── Main Handler ─────────────────────────────────────────────────────────────
-export default async function handler(req, res) {
+module.exports = async function handler(req, res) {
   setCors(res);
 
-  // Handle CORS preflight
   if (req.method === 'OPTIONS') {
-    res.status(200).end();
-    return;
+    return res.status(200).end();
+  }
+
+  // Guard: supabase not initialised
+  if (!supabase) {
+    return res.status(500).json({
+      error: 'Supabase client not initialised. Check SUPABASE_URL and SUPABASE_SERVICE_KEY env vars in Vercel.',
+    });
   }
 
   await seedIfNeeded();
 
-  // Parse URL path — strip leading /api
-  const rawUrl = req.url || '/';
-  const url = rawUrl.replace(/^\/api/, '') || '/';
-  const parts = url.split('?')[0].split('/').filter(Boolean); // e.g. ['items'] or ['items','123']
-  const resource = parts[0]; // 'items' | 'events' | 'categories' | 'users' | 'login'
-  const id = parts[1];       // optional ID or name
+  // Parse path → strip /api prefix → split into parts
+  const rawPath = (req.url || '/').split('?')[0];
+  const cleanPath = rawPath.replace(/^\/api/, '') || '/';
+  const parts = cleanPath.split('/').filter(Boolean);
+  const resource = parts[0]; // items | events | categories | users | login
+  const id = parts[1] ? decodeURIComponent(parts[1]) : null;
 
   try {
+    // ── HEALTH ────────────────────────────────────────────────────────────────
+    if (!resource || resource === 'health') {
+      return res.status(200).json({
+        status: 'ok',
+        supabase_url: SUPABASE_URL ? SUPABASE_URL.slice(0, 30) + '...' : 'MISSING',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
     // ── AUTH ──────────────────────────────────────────────────────────────────
-    if (resource === 'login' && req.method === 'POST') {
+    if (resource === 'login') {
+      if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
       const { username, password } = await parseBody(req);
       const { data, error } = await supabase
         .from('users')
@@ -91,49 +109,41 @@ export default async function handler(req, res) {
         .eq('username', username)
         .eq('password', password)
         .single();
-      if (error || !data) {
-        res.status(401).json({ error: 'Invalid username or password' });
-        return;
-      }
-      res.status(200).json({ success: true, user: data });
-      return;
+      if (error || !data) return res.status(401).json({ error: 'Invalid username or password' });
+      return res.status(200).json({ success: true, user: data });
     }
 
     // ── USERS ─────────────────────────────────────────────────────────────────
     if (resource === 'users') {
       if (req.method === 'GET') {
         const { data, error } = await supabase.from('users').select('id, username, role');
-        if (error) { res.status(500).json({ error: error.message }); return; }
-        res.status(200).json(data);
-        return;
+        if (error) return res.status(500).json({ error: error.message });
+        return res.status(200).json(data);
       }
       if (req.method === 'POST') {
         const { username, password, role } = await parseBody(req);
-        const newId = Date.now().toString();
         const { data, error } = await supabase
           .from('users')
-          .insert([{ id: newId, username, password, role }])
+          .insert([{ id: Date.now().toString(), username, password, role }])
           .select('id, username, role')
           .single();
-        if (error) { res.status(500).json({ error: error.message }); return; }
-        res.status(200).json(data);
-        return;
+        if (error) return res.status(500).json({ error: error.message });
+        return res.status(200).json(data);
       }
       if (req.method === 'DELETE' && id) {
         const { error } = await supabase.from('users').delete().eq('id', id);
-        if (error) { res.status(500).json({ error: error.message }); return; }
-        res.status(200).json({ message: 'User deleted successfully' });
-        return;
+        if (error) return res.status(500).json({ error: error.message });
+        return res.status(200).json({ message: 'User deleted successfully' });
       }
+      return res.status(405).json({ error: 'Method not allowed' });
     }
 
     // ── ITEMS ─────────────────────────────────────────────────────────────────
     if (resource === 'items') {
       if (req.method === 'GET') {
         const { data, error } = await supabase.from('items').select('*');
-        if (error) { res.status(500).json({ error: error.message }); return; }
-        res.status(200).json(data);
-        return;
+        if (error) return res.status(500).json({ error: error.message });
+        return res.status(200).json(data);
       }
       if (req.method === 'POST') {
         const body = await parseBody(req);
@@ -144,9 +154,8 @@ export default async function handler(req, res) {
           .insert([{ id: newId, name, category, quantity, unit, status, expiryDate: expiryDate || '', image: image || '' }])
           .select()
           .single();
-        if (error) { res.status(500).json({ error: error.message }); return; }
-        res.status(200).json(data);
-        return;
+        if (error) return res.status(500).json({ error: error.message });
+        return res.status(200).json(data);
       }
       if (req.method === 'PUT' && id) {
         const { name, category, quantity, unit, status, expiryDate, image } = await parseBody(req);
@@ -156,16 +165,15 @@ export default async function handler(req, res) {
           .eq('id', id)
           .select()
           .single();
-        if (error) { res.status(500).json({ error: error.message }); return; }
-        res.status(200).json(data);
-        return;
+        if (error) return res.status(500).json({ error: error.message });
+        return res.status(200).json(data);
       }
       if (req.method === 'DELETE' && id) {
         const { error } = await supabase.from('items').delete().eq('id', id);
-        if (error) { res.status(500).json({ error: error.message }); return; }
-        res.status(200).json({ deleted: id });
-        return;
+        if (error) return res.status(500).json({ error: error.message });
+        return res.status(200).json({ deleted: id });
       }
+      return res.status(405).json({ error: 'Method not allowed' });
     }
 
     // ── EVENTS ────────────────────────────────────────────────────────────────
@@ -173,7 +181,7 @@ export default async function handler(req, res) {
       if (req.method === 'GET') {
         const today = new Date().toISOString().split('T')[0];
         const { data: rawEvents, error } = await supabase.from('events').select('*');
-        if (error) { res.status(500).json({ error: error.message }); return; }
+        if (error) return res.status(500).json({ error: error.message });
 
         for (const event of rawEvents) {
           const hDate = event.holdToDate;
@@ -184,8 +192,8 @@ export default async function handler(req, res) {
 
           if (shouldDeduct) {
             let deployed = event.deployedItems ? JSON.parse(event.deployedItems) : [];
-            let consumed = event.consumedItems ? JSON.parse(event.consumedItems) : [];
-            let changed = false;
+            let consumed  = event.consumedItems  ? JSON.parse(event.consumedItems)  : [];
+            let changed   = false;
             let newDeployed = [];
 
             for (const di of deployed) {
@@ -193,10 +201,10 @@ export default async function handler(req, res) {
               if (
                 itemData &&
                 (itemData.category === 'Gifts and Giveaways' ||
-                  itemData.category === 'Promotional Merchandise')
+                 itemData.category === 'Promotional Merchandise')
               ) {
                 const { data: cur } = await supabase.from('items').select('quantity').eq('id', di.itemId).single();
-                const newQty = Math.max(0, (cur?.quantity || 0) - di.quantity);
+                const newQty = Math.max(0, (cur ? cur.quantity || 0 : 0) - di.quantity);
                 await supabase.from('items').update({ quantity: newQty }).eq('id', di.itemId);
                 consumed.push({ ...di, consumedDate: today });
                 changed = true;
@@ -206,15 +214,12 @@ export default async function handler(req, res) {
             }
 
             if (changed) {
-              await supabase
-                .from('events')
-                .update({
-                  deployedItems: JSON.stringify(newDeployed),
-                  consumedItems: JSON.stringify(consumed),
-                })
-                .eq('id', event.id);
+              await supabase.from('events').update({
+                deployedItems: JSON.stringify(newDeployed),
+                consumedItems: JSON.stringify(consumed),
+              }).eq('id', event.id);
               event.deployedItems = JSON.stringify(newDeployed);
-              event.consumedItems = JSON.stringify(consumed);
+              event.consumedItems  = JSON.stringify(consumed);
             }
           }
         }
@@ -222,26 +227,24 @@ export default async function handler(req, res) {
         const events = rawEvents.map(r => ({
           ...r,
           deployedItems: r.deployedItems ? JSON.parse(r.deployedItems) : [],
-          consumedItems: r.consumedItems ? JSON.parse(r.consumedItems) : [],
+          consumedItems:  r.consumedItems  ? JSON.parse(r.consumedItems)  : [],
         }));
-        res.status(200).json(events);
-        return;
+        return res.status(200).json(events);
       }
 
       if (req.method === 'POST') {
         const body = await parseBody(req);
         const { type, name, fromDate, toDate, holdFromDate, holdToDate, location, deployedItems, consumedItems } = body;
         const row = {
-          id: body.id || 'e' + Date.now().toString(),
+          id: body.id || ('e' + Date.now().toString()),
           type: type || 'Events and Actionables',
           name, fromDate, toDate, holdFromDate, holdToDate, location,
           deployedItems: JSON.stringify(deployedItems || []),
-          consumedItems: JSON.stringify(consumedItems || []),
+          consumedItems:  JSON.stringify(consumedItems  || []),
         };
         const { data, error } = await supabase.from('events').insert([row]).select().single();
-        if (error) { res.status(500).json({ error: error.message }); return; }
-        res.status(200).json({ ...data, deployedItems: deployedItems || [], consumedItems: consumedItems || [] });
-        return;
+        if (error) return res.status(500).json({ error: error.message });
+        return res.status(200).json({ ...data, deployedItems: deployedItems || [], consumedItems: consumedItems || [] });
       }
 
       if (req.method === 'PUT' && id) {
@@ -250,56 +253,47 @@ export default async function handler(req, res) {
           type: type || 'Events and Actionables',
           name, fromDate, toDate, holdFromDate, holdToDate, location,
           deployedItems: JSON.stringify(deployedItems || []),
-          consumedItems: JSON.stringify(consumedItems || []),
+          consumedItems:  JSON.stringify(consumedItems  || []),
         };
         const { data, error } = await supabase.from('events').update(updates).eq('id', id).select().single();
-        if (error) { res.status(500).json({ error: error.message }); return; }
-        res.status(200).json({ ...data, deployedItems: deployedItems || [], consumedItems: consumedItems || [] });
-        return;
+        if (error) return res.status(500).json({ error: error.message });
+        return res.status(200).json({ ...data, deployedItems: deployedItems || [], consumedItems: consumedItems || [] });
       }
 
       if (req.method === 'DELETE' && id) {
         const { error } = await supabase.from('events').delete().eq('id', id);
-        if (error) { res.status(500).json({ error: error.message }); return; }
-        res.status(200).json({ deleted: id });
-        return;
+        if (error) return res.status(500).json({ error: error.message });
+        return res.status(200).json({ deleted: id });
       }
+      return res.status(405).json({ error: 'Method not allowed' });
     }
 
     // ── CATEGORIES ────────────────────────────────────────────────────────────
     if (resource === 'categories') {
       if (req.method === 'GET') {
         const { data, error } = await supabase.from('categories').select('name').order('name');
-        if (error) { res.status(500).json({ error: error.message }); return; }
-        res.status(200).json(data.map(r => r.name));
-        return;
+        if (error) return res.status(500).json({ error: error.message });
+        return res.status(200).json(data.map(r => r.name));
       }
       if (req.method === 'POST') {
         const { name } = await parseBody(req);
-        if (!name) { res.status(400).json({ error: 'Name is required' }); return; }
+        if (!name) return res.status(400).json({ error: 'Name is required' });
         const { data, error } = await supabase.from('categories').insert([{ name }]).select().single();
-        if (error) { res.status(500).json({ error: error.message }); return; }
-        res.status(200).json(data);
-        return;
+        if (error) return res.status(500).json({ error: error.message });
+        return res.status(200).json(data);
       }
       if (req.method === 'DELETE' && id) {
-        const categoryName = decodeURIComponent(id);
-        const { error } = await supabase.from('categories').delete().eq('name', categoryName);
-        if (error) { res.status(500).json({ error: error.message }); return; }
-        res.status(200).json({ message: 'Category deleted' });
-        return;
+        const { error } = await supabase.from('categories').delete().eq('name', id);
+        if (error) return res.status(500).json({ error: error.message });
+        return res.status(200).json({ message: 'Category deleted' });
       }
+      return res.status(405).json({ error: 'Method not allowed' });
     }
 
-    // ── Health check ──────────────────────────────────────────────────────────
-    if (!resource || resource === 'health') {
-      res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
-      return;
-    }
+    return res.status(404).json({ error: `Route not found: ${req.method} /api/${resource || ''}` });
 
-    res.status(404).json({ error: `Route not found: ${req.method} /api/${resource}` });
   } catch (err) {
-    console.error('Handler error:', err);
-    res.status(500).json({ error: err.message || 'Internal server error' });
+    console.error('Unhandled error:', err);
+    return res.status(500).json({ error: err.message || 'Internal server error' });
   }
-}
+};
