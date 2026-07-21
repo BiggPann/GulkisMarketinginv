@@ -54,28 +54,10 @@ if (isCloud) {
     return rows;
   };
 } else {
-  console.log('No cloud database found. Attempting to fall back to SQLite.');
-  try {
-    const sqlite3 = (await import('sqlite3')).default;
-    const dbPath = path.join(__dirname, 'inventory.sqlite');
-    const db = new sqlite3.Database(dbPath, (err) => {
-      if (err) console.error('Error opening SQLite DB', err.message);
-    });
-
-    queryDB = (sql, params = []) => {
-      return new Promise((resolve, reject) => {
-        if (sql.trim().toUpperCase().startsWith('SELECT')) {
-          db.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows));
-        } else {
-          db.run(sql, params, function (err) { err ? reject(err) : resolve(this) });
-        }
-      });
-    };
-  } catch (err) {
-    queryDB = async () => {
-      throw new Error("Database not configured! Please set PGHOST or DATABASE_URL in Vercel environment variables.");
-    };
-  }
+  console.log('No cloud database found. Local SQLite mode disabled for Vercel build.');
+  queryDB = async () => {
+    throw new Error("Database not configured! Please set PGHOST or DATABASE_URL in Vercel Environment Variables.");
+  };
 }
 
 // Ensure DB schema is created before any request is processed
@@ -391,7 +373,7 @@ router.delete('/categories/:name', async (req, res) => {
   }
 });
 
-// Mount Router on both '/api' and '/' to ensure Vercel serverless routing works under all path conditions
+// Mount Router on both '/api' and '/'
 app.use('/api', router);
 app.use('/', router);
 
