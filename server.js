@@ -73,7 +73,7 @@ if (isCloud) {
     };
   } catch (err) {
     queryDB = async () => {
-      throw new Error("Database not configured! Please set DATABASE_URL or PGHOST environment variable.");
+      throw new Error("Database not configured! Please set PGHOST or DATABASE_URL in Vercel environment variables.");
     };
   }
 }
@@ -86,87 +86,90 @@ const ensureDB = async () => {
   if (isDbInitialized) return;
   if (!dbInitPromise) {
     dbInitPromise = (async () => {
-      try {
-        await queryDB(`
-          CREATE TABLE IF NOT EXISTS items (
-            id TEXT PRIMARY KEY,
-            name TEXT,
-            category TEXT,
-            quantity INTEGER,
-            unit TEXT,
-            status TEXT,
-            expiryDate TEXT,
-            image TEXT
-          )
-        `);
+      await queryDB(`
+        CREATE TABLE IF NOT EXISTS items (
+          id TEXT PRIMARY KEY,
+          name TEXT,
+          category TEXT,
+          quantity INTEGER,
+          unit TEXT,
+          status TEXT,
+          expiryDate TEXT,
+          image TEXT
+        )
+      `);
 
-        await queryDB(`
-          CREATE TABLE IF NOT EXISTS events (
-            id TEXT PRIMARY KEY,
-            type TEXT DEFAULT 'Events and Actionables',
-            name TEXT,
-            fromDate TEXT,
-            toDate TEXT,
-            holdFromDate TEXT,
-            holdToDate TEXT,
-            location TEXT,
-            deployedItems TEXT,
-            consumedItems TEXT
-          )
-        `);
+      await queryDB(`
+        CREATE TABLE IF NOT EXISTS events (
+          id TEXT PRIMARY KEY,
+          type TEXT DEFAULT 'Events and Actionables',
+          name TEXT,
+          fromDate TEXT,
+          toDate TEXT,
+          holdFromDate TEXT,
+          holdToDate TEXT,
+          location TEXT,
+          deployedItems TEXT,
+          consumedItems TEXT
+        )
+      `);
 
-        await queryDB(`
-          CREATE TABLE IF NOT EXISTS users (
-            id TEXT PRIMARY KEY,
-            username TEXT UNIQUE,
-            password TEXT,
-            role TEXT
-          )
-        `);
+      await queryDB(`
+        CREATE TABLE IF NOT EXISTS users (
+          id TEXT PRIMARY KEY,
+          username TEXT UNIQUE,
+          password TEXT,
+          role TEXT
+        )
+      `);
 
-        const users = await queryDB("SELECT count(*) as count FROM users");
-        const count = parseInt(users[0]?.count || 0);
-        if (count === 0) {
+      const users = await queryDB("SELECT count(*) as count FROM users");
+      const count = parseInt(users[0]?.count || 0);
+      if (count === 0) {
+        try {
+          await queryDB("INSERT INTO users (id, username, password, role) VALUES (?, ?, ?, ?)", [Date.now().toString(), 'admin', 'admin', 'admin']);
+          await queryDB("INSERT INTO users (id, username, password, role) VALUES (?, ?, ?, ?)", [(Date.now() + 1).toString(), 'viewer', 'viewer', 'viewer']);
+        } catch (e) {}
+      }
+
+      await queryDB(`
+        CREATE TABLE IF NOT EXISTS categories (
+          name TEXT PRIMARY KEY
+        )
+      `);
+
+      const cats = await queryDB("SELECT count(*) as count FROM categories");
+      const catCount = parseInt(cats[0]?.count || 0);
+      if (catCount === 0) {
+        const defaults = ['Event Assets', 'Gifts and Giveaways', 'Point of Sale (POS items)', 'Promotional Merchandise', 'Games and Play Structures'];
+        for (const cat of defaults) {
           try {
-            await queryDB("INSERT INTO users (id, username, password, role) VALUES (?, ?, ?, ?)", [Date.now().toString(), 'admin', 'admin', 'admin']);
-            await queryDB("INSERT INTO users (id, username, password, role) VALUES (?, ?, ?, ?)", [(Date.now() + 1).toString(), 'viewer', 'viewer', 'viewer']);
+            await queryDB("INSERT INTO categories (name) VALUES (?)", [cat]);
           } catch (e) {}
         }
-
-        await queryDB(`
-          CREATE TABLE IF NOT EXISTS categories (
-            name TEXT PRIMARY KEY
-          )
-        `);
-
-        const cats = await queryDB("SELECT count(*) as count FROM categories");
-        const catCount = parseInt(cats[0]?.count || 0);
-        if (catCount === 0) {
-          const defaults = ['Event Assets', 'Gifts and Giveaways', 'Point of Sale (POS items)', 'Promotional Merchandise', 'Games and Play Structures'];
-          for (const cat of defaults) {
-            try {
-              await queryDB("INSERT INTO categories (name) VALUES (?)", [cat]);
-            } catch (e) {}
-          }
-        }
-        isDbInitialized = true;
-        console.log('Database initialized successfully.');
-      } catch (err) {
-        console.error('Error initializing database:', err);
       }
+      isDbInitialized = true;
+      console.log('Database initialized successfully.');
     })();
   }
   await dbInitPromise;
 };
 
-// Middleware to ensure DB setup on every API call
-app.use('/api', async (req, res, next) => {
-  await ensureDB();
-  next();
+const router = express.Router();
+
+// Router Middleware
+router.use(async (req, res, next) => {
+  try {
+    await ensureDB();
+    next();
+  } catch (err) {
+    console.error("DB Initialization Middleware Error:", err);
+    res.status(500).json({ error: "Database error: " + err.message });
+  }
 });
 
 // --- USERS API ---
-app.post('/api/login', async (req, res) => {
+router.post('/login', async (req, res) => {
   const { username, password } = req.body;
   try {
     const rows = await queryDB("SELECT id, username, role FROM users WHERE username = ? AND password = ?", [username, password]);
@@ -180,7 +183,7 @@ app.post('/api/login', async (req, res) => {
   }
 });
 
-app.get('/api/users', async (req, res) => {
+router.get('/users', async (req, res) => {
   try {
     const rows = await queryDB("SELECT id, username, role FROM users");
     res.json(rows);
@@ -189,7 +192,7 @@ app.get('/api/users', async (req, res) => {
   }
 });
 
-app.post('/api/users', async (req, res) => {
+router.post('/users', async (req, res) => {
   const { username, password, role } = req.body;
   const id = Date.now().toString();
   try {
@@ -201,7 +204,7 @@ app.post('/api/users', async (req, res) => {
   }
 });
 
-app.delete('/api/users/:id', async (req, res) => {
+router.delete('/users/:id', async (req, res) => {
   const { id } = req.params;
   try {
     await queryDB("DELETE FROM users WHERE id = ?", [id]);
@@ -212,7 +215,7 @@ app.delete('/api/users/:id', async (req, res) => {
 });
 
 // --- ITEMS API ---
-app.get('/api/items', async (req, res) => {
+router.get('/items', async (req, res) => {
   try {
     const rows = await queryDB("SELECT * FROM items");
     res.json(rows);
@@ -221,7 +224,7 @@ app.get('/api/items', async (req, res) => {
   }
 });
 
-app.post('/api/items', async (req, res) => {
+router.post('/items', async (req, res) => {
   const { id, name, category, quantity, unit, status, expiryDate, image } = req.body;
   const newId = id || Date.now().toString();
   try {
@@ -233,7 +236,7 @@ app.post('/api/items', async (req, res) => {
   }
 });
 
-app.put('/api/items/:id', async (req, res) => {
+router.put('/items/:id', async (req, res) => {
   const { name, category, quantity, unit, status, expiryDate, image } = req.body;
   try {
     await queryDB(`UPDATE items SET name = ?, category = ?, quantity = ?, unit = ?, status = ?, expiryDate = ?, image = ? WHERE id = ?`,
@@ -244,7 +247,7 @@ app.put('/api/items/:id', async (req, res) => {
   }
 });
 
-app.delete('/api/items/:id', async (req, res) => {
+router.delete('/items/:id', async (req, res) => {
   try {
     await queryDB(`DELETE FROM items WHERE id = ?`, [req.params.id]);
     res.json({ deleted: req.params.id });
@@ -254,7 +257,7 @@ app.delete('/api/items/:id', async (req, res) => {
 });
 
 // --- EVENTS API ---
-app.get('/api/events', async (req, res) => {
+router.get('/events', async (req, res) => {
   try {
     const today = new Date().toISOString().split('T')[0];
     const rawEvents = await queryDB("SELECT * FROM events");
@@ -318,7 +321,7 @@ app.get('/api/events', async (req, res) => {
   }
 });
 
-app.post('/api/events', async (req, res) => {
+router.post('/events', async (req, res) => {
   const { id, type, name, fromDate, toDate, holdFromDate, holdToDate, location, deployedItems, consumedItems } = req.body;
   const newId = id || 'e' + Date.now().toString();
   const eventType = type || 'Events and Actionables';
@@ -334,7 +337,7 @@ app.post('/api/events', async (req, res) => {
   }
 });
 
-app.put('/api/events/:id', async (req, res) => {
+router.put('/events/:id', async (req, res) => {
   const { type, name, fromDate, toDate, holdFromDate, holdToDate, location, deployedItems, consumedItems } = req.body;
   const eventType = type || 'Events and Actionables';
   const deployedItemsStr = JSON.stringify(deployedItems || []);
@@ -349,7 +352,7 @@ app.put('/api/events/:id', async (req, res) => {
   }
 });
 
-app.delete('/api/events/:id', async (req, res) => {
+router.delete('/events/:id', async (req, res) => {
   try {
     await queryDB(`DELETE FROM events WHERE id = ?`, [req.params.id]);
     res.json({ deleted: req.params.id });
@@ -359,7 +362,7 @@ app.delete('/api/events/:id', async (req, res) => {
 });
 
 // --- CATEGORIES API ---
-app.get('/api/categories', async (req, res) => {
+router.get('/categories', async (req, res) => {
   try {
     const rows = await queryDB("SELECT name FROM categories ORDER BY name");
     res.json(rows.map(r => r.name));
@@ -368,7 +371,7 @@ app.get('/api/categories', async (req, res) => {
   }
 });
 
-app.post('/api/categories', async (req, res) => {
+router.post('/categories', async (req, res) => {
   const { name } = req.body;
   if (!name) return res.status(400).json({ error: 'Name is required' });
   try {
@@ -379,13 +382,23 @@ app.post('/api/categories', async (req, res) => {
   }
 });
 
-app.delete('/api/categories/:name', async (req, res) => {
+router.delete('/categories/:name', async (req, res) => {
   try {
     await queryDB("DELETE FROM categories WHERE name = ?", [req.params.name]);
     res.json({ message: 'Category deleted' });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
+});
+
+// Mount Router on both '/api' and '/' to ensure Vercel serverless routing works under all path conditions
+app.use('/api', router);
+app.use('/', router);
+
+// Error handling middleware
+app.use((err, req, res, next) => {
+  console.error("Unhandled API Error:", err);
+  res.status(500).json({ error: err.message || "Internal Server Error" });
 });
 
 // Local listening support
