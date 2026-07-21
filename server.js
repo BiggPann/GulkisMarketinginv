@@ -6,7 +6,6 @@ import { fileURLToPath } from 'url';
 import fs from 'fs';
 import dns from 'dns';
 
-// Force IPv4 first in DNS resolution for Node environments
 if (dns.setDefaultResultOrder) {
   dns.setDefaultResultOrder('ipv4first');
 }
@@ -17,7 +16,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.PORT || 8080;
 
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
@@ -60,9 +59,9 @@ if (isCloud) {
     return rows;
   };
 } else {
-  console.log('No cloud database found.');
+  console.log('No cloud database configured.');
   queryDB = async () => {
-    throw new Error("Database not configured! Please set DATABASE_URL or PGHOST in Vercel environment variables.");
+    throw new Error("Database not configured! Please set DATABASE_URL or PGHOST in environment variables.");
   };
 }
 
@@ -383,21 +382,24 @@ router.delete('/categories/:name', async (req, res) => {
 app.use('/api', router);
 app.use('/', router);
 
+// Serve static frontend assets (Koyeb / Render / Standalone Node)
+const distPath = path.join(__dirname, 'dist');
+if (fs.existsSync(distPath)) {
+  app.use(express.static(distPath));
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api')) return next();
+    res.sendFile(path.join(distPath, 'index.html'));
+  });
+}
+
 // Error handling middleware
 app.use((err, req, res, next) => {
   console.error("Unhandled API Error:", err);
   res.status(500).json({ error: err.message || "Internal Server Error" });
 });
 
-// Local listening support
-if (process.env.NODE_ENV !== 'production' && !process.env.VERCEL) {
-  const distPath = path.join(__dirname, 'dist');
-  if (fs.existsSync(distPath)) {
-    app.use(express.static(distPath));
-    app.use((req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
-  }
+// Start Node server unless running in Vercel serverless
+if (!process.env.VERCEL) {
   app.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
   });
