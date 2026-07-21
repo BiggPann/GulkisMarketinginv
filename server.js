@@ -16,14 +16,14 @@ const PORT = process.env.PORT || 3000;
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 
-const isCloud = !!process.env.DATABASE_URL;
+const isCloud = !!(process.env.POSTGRES_URL || process.env.DATABASE_URL);
 
 let queryDB; 
 
 if (isCloud) {
-  console.log('Detected DATABASE_URL. Using PostgreSQL (Cloud Mode).');
+  console.log('Detected POSTGRES_URL/DATABASE_URL. Using PostgreSQL (Cloud Mode).');
   const pool = new Pool({
-    connectionString: process.env.DATABASE_URL,
+    connectionString: process.env.POSTGRES_URL || process.env.DATABASE_URL,
     ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false
   });
 
@@ -38,7 +38,7 @@ if (isCloud) {
     return rows;
   };
 } else {
-  console.log('No DATABASE_URL found. Attempting to fall back to SQLite (Local Mode).');
+  console.log('No POSTGRES_URL found. Attempting to fall back to SQLite (Local Mode).');
   try {
     const sqlite3 = (await import('sqlite3')).default;
     const dbPath = path.join(__dirname, 'inventory.sqlite');
@@ -57,7 +57,7 @@ if (isCloud) {
     };
   } catch (err) {
     queryDB = async () => {
-      throw new Error("Database not configured! Please set the DATABASE_URL environment variable.");
+      throw new Error("Database not configured! Please set the POSTGRES_URL environment variable.");
     };
   }
 }

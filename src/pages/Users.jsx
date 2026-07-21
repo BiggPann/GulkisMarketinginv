@@ -15,7 +15,7 @@ export default function Users() {
 
   const fetchUsers = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/users');
+      const res = await fetch('/api/users');
       const data = await res.json();
       setUsers(data);
     } catch (err) {
@@ -26,7 +26,7 @@ export default function Users() {
   const handleDelete = async (id) => {
     if (!confirm('Are you sure you want to delete this user?')) return;
     try {
-      await fetch(`http://localhost:3000/api/users/${id}`, { method: 'DELETE' });
+      await fetch(`/api/users/${id}`, { method: 'DELETE' });
       fetchUsers();
     } catch (err) {
       console.error(err);
@@ -36,7 +36,7 @@ export default function Users() {
   const handleAdd = async (e) => {
     e.preventDefault();
     try {
-      const res = await fetch('http://localhost:3000/api/users', {
+      const res = await fetch('/api/users', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: newUsername, password: newPassword, role: newRole })
