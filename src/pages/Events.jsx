@@ -26,8 +26,10 @@ export default function Events({ userRole }) {
     editIndex: null
   });
 
+  const safeArray = (arr) => Array.isArray(arr) ? arr : [];
+
   const itemsWithAvailability = items.map(item => {
-    const onHold = events.reduce((sum, event) => {
+    const onHold = (events || []).reduce((sum, event) => {
       const today = new Date().toISOString().split('T')[0];
       if (event.type === 'Sales Promotion') {
         if (event.holdFromDate && today < event.holdFromDate) return sum;
@@ -35,8 +37,8 @@ export default function Events({ userRole }) {
       } else {
         if (event.toDate && event.toDate < today) return sum;
       }
-      const deployed = event.deployedItems.filter(di => di.itemId === item.id);
-      return sum + deployed.reduce((acc, di) => acc + di.quantity, 0);
+      const deployed = safeArray(event.deployedItems).filter(di => di && di.itemId === item.id);
+      return sum + deployed.reduce((acc, di) => acc + Number(di.quantity || 0), 0);
     }, 0);
     return { ...item, available: Number(item.quantity) - onHold };
   });
@@ -73,7 +75,9 @@ export default function Events({ userRole }) {
   };
 
   const handleEditDeployedItem = (event, index) => {
-    const item = event.deployedItems[index];
+    const deployedItems = safeArray(event.deployedItems);
+    const item = deployedItems[index];
+    if (!item) return;
     setActiveEvent(event);
     setDeployData({ itemId: item.itemId, quantity: item.quantity, editIndex: index });
     setError('');
@@ -81,7 +85,8 @@ export default function Events({ userRole }) {
   };
 
   const handleRemoveDeployedItem = (event, index) => {
-    const newDeployed = event.deployedItems.filter((_, i) => i !== index);
+    const deployedItems = safeArray(event.deployedItems);
+    const newDeployed = deployedItems.filter((_, i) => i !== index);
     updateEvent({ ...event, deployedItems: newDeployed });
   };
 
@@ -99,12 +104,13 @@ export default function Events({ userRole }) {
     const selectedItem = itemsWithAvailability.find(i => i.id === deployData.itemId);
     if (!selectedItem) return;
 
+    const deployedItems = safeArray(activeEvent.deployedItems);
+
     // If editing, the currently assigned amount is already "on hold", so we can reuse it
     let currentAssigned = 0;
-    if (deployData.editIndex !== null) {
-      currentAssigned = activeEvent.deployedItems[deployData.editIndex].quantity;
-      // Also, if the user changed the item type entirely during edit, we only add currentAssigned if the itemId is the same.
-      if (activeEvent.deployedItems[deployData.editIndex].itemId !== deployData.itemId) {
+    if (deployData.editIndex !== null && deployedItems[deployData.editIndex]) {
+      currentAssigned = Number(deployedItems[deployData.editIndex].quantity || 0);
+      if (deployedItems[deployData.editIndex].itemId !== deployData.itemId) {
         currentAssigned = 0;
       }
     }
@@ -124,16 +130,16 @@ export default function Events({ userRole }) {
 
     let newDeployedItems;
     if (deployData.editIndex !== null) {
-      newDeployedItems = [...activeEvent.deployedItems];
+      newDeployedItems = [...deployedItems];
       newDeployedItems[deployData.editIndex] = newItem;
     } else {
       // Check if item already exists in the event to prevent duplicates
-      const existingIndex = activeEvent.deployedItems.findIndex(i => i.itemId === newItem.itemId);
+      const existingIndex = deployedItems.findIndex(i => i && i.itemId === newItem.itemId);
       if (existingIndex >= 0) {
-        newDeployedItems = [...activeEvent.deployedItems];
+        newDeployedItems = [...deployedItems];
         newDeployedItems[existingIndex].quantity += newItem.quantity;
       } else {
-        newDeployedItems = [...activeEvent.deployedItems, newItem];
+        newDeployedItems = [...deployedItems, newItem];
       }
     }
 
@@ -215,52 +221,60 @@ export default function Events({ userRole }) {
               </div>
               
               <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '1rem', flex: 1, display: 'flex', flexDirection: 'column' }}>
-                <h4 style={{ fontSize: '0.875rem', marginBottom: '0.5rem' }}>Deployed Items ({event.deployedItems.length})</h4>
-                <div style={{ flex: 1 }}>
-                  {event.deployedItems.length === 0 ? (
-                    <p style={{ fontSize: '0.875rem', fontStyle: 'italic', color: 'var(--text-secondary)' }}>No items assigned yet.</p>
-                  ) : (
-                    <ul style={{ listStyle: 'none', padding: 0, margin: 0, fontSize: '0.875rem' }}>
-                      {event.deployedItems.map((di, idx) => (
-                        <li key={idx} className="flex justify-between items-center" style={{ marginBottom: '0.5rem', background: 'var(--bg-color)', padding: '0.35rem 0.5rem', borderRadius: 'var(--radius-sm)' }}>
-                          <span>{di.quantity}x {di.itemName}</span>
-                          {userRole === 'admin' && (
-                            <div className="flex gap-2">
-                              <button 
-                                className="btn btn-secondary" 
-                                style={{ padding: '0.15rem 0.35rem', background: 'transparent', border: 'none', color: 'var(--text-secondary)' }}
-                                onClick={() => handleEditDeployedItem(event, idx)}
-                              >
-                                <Edit2 size={12} />
-                              </button>
-                              <button 
-                                className="btn btn-danger" 
-                                style={{ padding: '0.15rem 0.35rem', background: 'transparent', border: 'none', color: 'var(--accent-perishable)' }}
-                                onClick={() => handleRemoveDeployedItem(event, idx)}
-                              >
-                                <Trash2 size={12} />
-                              </button>
-                            </div>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
+                {(() => {
+                  const deployedItems = safeArray(event.deployedItems);
+                  const consumedItems = safeArray(event.consumedItems);
+                  return (
+                    <>
+                      <h4 style={{ fontSize: '0.875rem', marginBottom: '0.5rem' }}>Deployed Items ({deployedItems.length})</h4>
+                      <div style={{ flex: 1 }}>
+                        {deployedItems.length === 0 ? (
+                          <p style={{ fontSize: '0.875rem', fontStyle: 'italic', color: 'var(--text-secondary)' }}>No items assigned yet.</p>
+                        ) : (
+                          <ul style={{ listStyle: 'none', padding: 0, margin: 0, fontSize: '0.875rem' }}>
+                            {deployedItems.map((di, idx) => (
+                              <li key={idx} className="flex justify-between items-center" style={{ marginBottom: '0.5rem', background: 'var(--bg-color)', padding: '0.35rem 0.5rem', borderRadius: 'var(--radius-sm)' }}>
+                                <span>{di.quantity}x {di.itemName}</span>
+                                {userRole === 'admin' && (
+                                  <div className="flex gap-2">
+                                    <button 
+                                      className="btn btn-secondary" 
+                                      style={{ padding: '0.15rem 0.35rem', background: 'transparent', border: 'none', color: 'var(--text-secondary)' }}
+                                      onClick={() => handleEditDeployedItem(event, idx)}
+                                    >
+                                      <Edit2 size={12} />
+                                    </button>
+                                    <button 
+                                      className="btn btn-danger" 
+                                      style={{ padding: '0.15rem 0.35rem', background: 'transparent', border: 'none', color: 'var(--accent-perishable)' }}
+                                      onClick={() => handleRemoveDeployedItem(event, idx)}
+                                    >
+                                      <Trash2 size={12} />
+                                    </button>
+                                  </div>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
 
-                {event.consumedItems && event.consumedItems.length > 0 && (
-                  <div style={{ marginTop: '1rem', paddingTop: '1rem', borderTop: '1px dashed var(--border-color)' }}>
-                    <h4 style={{ fontSize: '0.875rem', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>Given Away / Consumed ({event.consumedItems.length})</h4>
-                    <ul style={{ listStyle: 'none', padding: 0, margin: 0, fontSize: '0.875rem' }}>
-                      {event.consumedItems.map((ci, idx) => (
-                        <li key={idx} className="flex justify-between items-center" style={{ marginBottom: '0.5rem', background: 'rgba(0,0,0,0.1)', padding: '0.35rem 0.5rem', borderRadius: 'var(--radius-sm)', color: 'var(--text-secondary)' }}>
-                          <span>{ci.quantity}x {ci.itemName}</span>
-                          <span style={{ fontSize: '0.75rem', opacity: 0.7 }}>{ci.consumedDate}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
+                      {consumedItems.length > 0 && (
+                        <div style={{ marginTop: '1rem', paddingTop: '1rem', borderTop: '1px dashed var(--border-color)' }}>
+                          <h4 style={{ fontSize: '0.875rem', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>Given Away / Consumed ({consumedItems.length})</h4>
+                          <ul style={{ listStyle: 'none', padding: 0, margin: 0, fontSize: '0.875rem' }}>
+                            {consumedItems.map((ci, idx) => (
+                              <li key={idx} className="flex justify-between items-center" style={{ marginBottom: '0.5rem', background: 'rgba(0,0,0,0.1)', padding: '0.35rem 0.5rem', borderRadius: 'var(--radius-sm)', color: 'var(--text-secondary)' }}>
+                                <span>{ci.quantity}x {ci.itemName}</span>
+                                <span style={{ fontSize: '0.75rem', opacity: 0.7 }}>{ci.consumedDate}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
                 
                 {userRole === 'admin' && (
                   <button 

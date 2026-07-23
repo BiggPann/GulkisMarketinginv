@@ -37,8 +37,10 @@ export default function Inventory({ userRole }) {
     image: ''
   });
 
+  const safeArray = (arr) => Array.isArray(arr) ? arr : [];
+
   const filteredItems = items.map(item => {
-    const onHold = events.reduce((sum, event) => {
+    const onHold = (events || []).reduce((sum, event) => {
       const today = new Date().toISOString().split('T')[0];
       if (event.type === 'Sales Promotion') {
         if (event.holdFromDate && today < event.holdFromDate) return sum;
@@ -46,8 +48,8 @@ export default function Inventory({ userRole }) {
       } else {
         if (event.toDate && event.toDate < today) return sum;
       }
-      const deployed = event.deployedItems.filter(di => di.itemId === item.id);
-      return sum + deployed.reduce((acc, di) => acc + di.quantity, 0);
+      const deployed = safeArray(event.deployedItems).filter(di => di && di.itemId === item.id);
+      return sum + deployed.reduce((acc, di) => acc + Number(di.quantity || 0), 0);
     }, 0);
     
     return {
@@ -367,10 +369,11 @@ export default function Inventory({ userRole }) {
             </p>
             
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1.5rem' }}>
-              {events
-                .filter(e => e.deployedItems.some(di => di.itemId === onHoldModalItem.id))
+              {(events || [])
+                .filter(e => safeArray(e.deployedItems).some(di => di && di.itemId === onHoldModalItem.id))
                 .map(event => {
-                  const di = event.deployedItems.find(di => di.itemId === onHoldModalItem.id);
+                  const di = safeArray(event.deployedItems).find(di => di && di.itemId === onHoldModalItem.id);
+                  if (!di) return null;
                   return (
                     <div key={event.id} style={{ background: 'var(--bg-color)', padding: '0.75rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
                       <div className="flex justify-between items-start mb-2">

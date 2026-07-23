@@ -40,6 +40,23 @@ function setCors(res) {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 }
 
+function parseJSONSafely(val) {
+  if (!val) return [];
+  if (Array.isArray(val)) return val;
+  if (typeof val === 'string') {
+    try {
+      let parsed = JSON.parse(val);
+      if (typeof parsed === 'string') {
+        parsed = JSON.parse(parsed);
+      }
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
+  return [];
+}
+
 // ─── Seed default data on first boot ─────────────────────────────────────────
 let seeded = false;
 async function seedIfNeeded() {
@@ -213,9 +230,9 @@ module.exports = async function handler(req, res) {
             (event.type !== 'Sales' && tDate && tDate < today);
 
           if (shouldDeduct) {
-            let deployed = event.deployedItems ? JSON.parse(event.deployedItems) : [];
-            let consumed  = event.consumedItems  ? JSON.parse(event.consumedItems)  : [];
-            let changed   = false;
+            let deployed = parseJSONSafely(event.deployedItems);
+            let consumed = parseJSONSafely(event.consumedItems);
+            let changed  = false;
             let newDeployed = [];
 
             for (const di of deployed) {
@@ -248,8 +265,8 @@ module.exports = async function handler(req, res) {
 
         const events = rawEvents.map(r => ({
           ...r,
-          deployedItems: r.deployedItems ? JSON.parse(r.deployedItems) : [],
-          consumedItems:  r.consumedItems  ? JSON.parse(r.consumedItems)  : [],
+          deployedItems: parseJSONSafely(r.deployedItems),
+          consumedItems: parseJSONSafely(r.consumedItems),
         }));
         return res.status(200).json(events);
       }

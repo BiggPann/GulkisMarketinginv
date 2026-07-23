@@ -23,6 +23,23 @@ if (!SUPABASE_URL || !SUPABASE_KEY) {
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
+function parseJSONSafely(val) {
+  if (!val) return [];
+  if (Array.isArray(val)) return val;
+  if (typeof val === 'string') {
+    try {
+      let parsed = JSON.parse(val);
+      if (typeof parsed === 'string') {
+        parsed = JSON.parse(parsed);
+      }
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
+  return [];
+}
+
 // ─── DB Init (runs once on cold start) ───────────────────────────────────────
 let dbReady = false;
 
@@ -181,9 +198,9 @@ app.get('/api/events', async (req, res) => {
         (event.type !== 'Sales' && tDate && tDate < today);
 
       if (shouldDeduct) {
-        let deployed = event.deployedItems ? JSON.parse(event.deployedItems) : [];
-        let consumed  = event.consumedItems  ? JSON.parse(event.consumedItems)  : [];
-        let changed   = false;
+        let deployed = parseJSONSafely(event.deployedItems);
+        let consumed = parseJSONSafely(event.consumedItems);
+        let changed  = false;
         let newDeployed = [];
 
         for (const di of deployed) {
@@ -212,8 +229,8 @@ app.get('/api/events', async (req, res) => {
 
     const events = rawEvents.map(r => ({
       ...r,
-      deployedItems: r.deployedItems ? JSON.parse(r.deployedItems) : [],
-      consumedItems: r.consumedItems  ? JSON.parse(r.consumedItems)  : [],
+      deployedItems: parseJSONSafely(r.deployedItems),
+      consumedItems: parseJSONSafely(r.consumedItems),
     }));
     res.json(events);
   } catch (err) {
