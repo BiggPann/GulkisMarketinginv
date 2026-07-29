@@ -6,26 +6,31 @@ export default function Login({ onLogin }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setLoading(true);
+
     try {
       const response = await fetch('/api/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, username: email, password })
+        body: JSON.stringify({ email: email.trim(), username: email.trim(), password })
       });
       const data = await response.json();
-      if (data.success) {
+      if (response.ok && data.success) {
         onLogin(data.user);
-        navigate('/');
+        navigate('/', { replace: true });
       } else {
         setError(data.error || 'Invalid email or password');
       }
     } catch (err) {
-      setError('Failed to connect to server');
+      setError('Failed to connect to server. Please check your network connection.');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -111,8 +116,13 @@ export default function Login({ onLogin }) {
             />
           </div>
 
-          <button type="submit" className="btn btn-primary" style={{ width: '100%', padding: '0.75rem', fontSize: '1rem', marginTop: '0.5rem' }}>
-            Sign In
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={loading}
+            style={{ width: '100%', padding: '0.75rem', fontSize: '1rem', marginTop: '0.5rem' }}
+          >
+            {loading ? 'Signing In...' : 'Sign In'}
           </button>
         </form>
       </div>

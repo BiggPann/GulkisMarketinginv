@@ -130,9 +130,9 @@ app.post('/api/login', async (req, res) => {
     return res.status(400).json({ error: 'Email and password are required' });
   }
 
-  const { data: allUsers, error } = await supabase
+  let { data: allUsers, error } = await supabase
     .from('users')
-    .select('id, username, email, password, role');
+    .select('*');
 
   if (error) return res.status(500).json({ error: error.message });
 
