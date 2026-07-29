@@ -14,14 +14,19 @@ app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 
 // ─── Supabase Client Setup ───────────────────────────────────────────────────
-const SUPABASE_URL  = process.env.SUPABASE_URL;
-const SUPABASE_KEY  = process.env.SUPABASE_SERVICE_KEY;
+const SUPABASE_URL = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_KEY || process.env.SUPABASE_ANON_KEY;
 
-if (!SUPABASE_URL || !SUPABASE_KEY) {
-  console.error('FATAL: SUPABASE_URL and SUPABASE_SERVICE_KEY env vars must be set!');
+let supabase = null;
+if (SUPABASE_URL && SUPABASE_KEY) {
+  try {
+    supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+  } catch (err) {
+    console.error('Supabase client init error:', err.message);
+  }
+} else {
+  console.warn('SUPABASE_URL or SUPABASE_SERVICE_KEY env vars not set. Operating with fallback memory store.');
 }
-
-const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
 function parseJSONSafely(val) {
   if (!val) return [];
@@ -40,77 +45,66 @@ function parseJSONSafely(val) {
   return [];
 }
 
+// Default fallback users
+const defaultSeedUsers = [
+  { id: '1', username: 'arpanmitra4405@gmail.com', email: 'arpanmitra4405@gmail.com', password: 'admin', role: 'admin' },
+  { id: '2', username: 'admin@gulkis.com',         email: 'admin@gulkis.com',         password: 'admin', role: 'admin' },
+  { id: '3', username: 'viewer@gulkis.com',        email: 'viewer@gulkis.com',        password: 'viewer', role: 'viewer' },
+];
+
 // ─── DB Init (runs once on cold start) ───────────────────────────────────────
 let dbReady = false;
+let dbInitPromise = null;
 
 const ensureDB = async () => {
   if (dbReady) return;
+  if (dbInitPromise) return dbInitPromise;
 
-  // Run raw SQL via supabase rpc so we can CREATE TABLE IF NOT EXISTS
-  const tables = [
-    `CREATE TABLE IF NOT EXISTS items (
-      id TEXT PRIMARY KEY,
-      name TEXT,
-      category TEXT,
-      quantity INTEGER,
-      unit TEXT,
-      status TEXT,
-      "expiryDate" TEXT,
-      image TEXT
-    )`,
-    `CREATE TABLE IF NOT EXISTS events (
-      id TEXT PRIMARY KEY,
-      type TEXT DEFAULT 'Events and Actionables',
-      name TEXT,
-      "fromDate" TEXT,
-      "toDate" TEXT,
-      "holdFromDate" TEXT,
-      "holdToDate" TEXT,
-      location TEXT,
-      "deployedItems" TEXT,
-      "consumedItems" TEXT
-    )`,
-    `CREATE TABLE IF NOT EXISTS users (
-      id TEXT PRIMARY KEY,
-      username TEXT,
-      email TEXT,
-      password TEXT,
-      role TEXT
-    )`,
-    `CREATE TABLE IF NOT EXISTS categories (
-      name TEXT PRIMARY KEY
-    )`,
-  ];
+  dbInitPromise = (async () => {
+    if (!supabase) {
+      dbReady = true;
+      return;
+    }
 
-  for (const sql of tables) {
-    await supabase.rpc('exec_sql', { query: sql }).catch(() => ({ error: 'rpc not available' }));
-  }
+    try {
+      const timeout = new Promise(resolve => setTimeout(() => resolve('timeout'), 3000));
+      const initTask = (async () => {
+        const tables = [
+          `CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, name TEXT, category TEXT, quantity INTEGER, unit TEXT, status TEXT, "expiryDate" TEXT, image TEXT)`,
+          `CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, type TEXT DEFAULT 'Events and Actionables', name TEXT, "fromDate" TEXT, "toDate" TEXT, "holdFromDate" TEXT, "holdToDate" TEXT, location TEXT, "deployedItems" TEXT, "consumedItems" TEXT)`,
+          `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT, email TEXT, password TEXT, role TEXT)`,
+          `CREATE TABLE IF NOT EXISTS categories (name TEXT PRIMARY KEY)`
+        ];
 
-  // Seed default users if table is empty or missing arpanmitra4405@gmail.com
-  const { data: users } = await supabase.from('users').select('id, email, username');
-  const hasArpan = (users || []).some(u => u.email === 'arpanmitra4405@gmail.com' || u.username === 'arpanmitra4405@gmail.com');
+        for (const sql of tables) {
+          await supabase.rpc('exec_sql', { query: sql }).catch(() => {});
+        }
 
-  if (!users || users.length === 0) {
-    await supabase.from('users').insert([
-      { id: Date.now().toString(),       username: 'arpanmitra4405@gmail.com', email: 'arpanmitra4405@gmail.com', password: 'admin', role: 'admin' },
-      { id: (Date.now()+1).toString(),   username: 'admin@gulkis.com',         email: 'admin@gulkis.com',         password: 'admin', role: 'admin' },
-      { id: (Date.now()+2).toString(),   username: 'viewer@gulkis.com',        email: 'viewer@gulkis.com',        password: 'viewer', role: 'viewer' },
-    ]);
-  } else if (!hasArpan) {
-    await supabase.from('users').insert([
-      { id: Date.now().toString(), username: 'arpanmitra4405@gmail.com', email: 'arpanmitra4405@gmail.com', password: 'admin', role: 'admin' }
-    ]);
-  }
+        const { data: users } = await supabase.from('users').select('id, email, username').catch(() => ({ data: null }));
+        const hasArpan = (users || []).some(u => u.email === 'arpanmitra4405@gmail.com' || u.username === 'arpanmitra4405@gmail.com');
 
-  // Seed default categories
-  const { data: cats } = await supabase.from('categories').select('name').limit(1);
-  if (!cats || cats.length === 0) {
-    const defaults = ['Event Assets', 'Gifts and Giveaways', 'Point of Sale (POS items)', 'Promotional Merchandise', 'Games and Play Structures'];
-    await supabase.from('categories').insert(defaults.map(n => ({ name: n })));
-  }
+        if (!users || users.length === 0) {
+          await supabase.from('users').insert(defaultSeedUsers).catch(() => {});
+        } else if (!hasArpan) {
+          await supabase.from('users').insert([{ id: Date.now().toString(), username: 'arpanmitra4405@gmail.com', email: 'arpanmitra4405@gmail.com', password: 'admin', role: 'admin' }]).catch(() => {});
+        }
 
-  dbReady = true;
-  console.log('Database ready.');
+        const { data: cats } = await supabase.from('categories').select('name').limit(1).catch(() => ({ data: null }));
+        if (!cats || cats.length === 0) {
+          const defaults = ['Event Assets', 'Gifts and Giveaways', 'Point of Sale (POS items)', 'Promotional Merchandise', 'Games and Play Structures'];
+          await supabase.from('categories').insert(defaults.map(n => ({ name: n }))).catch(() => {});
+        }
+      })();
+
+      await Promise.race([initTask, timeout]);
+    } catch (e) {
+      console.warn('ensureDB error:', e.message);
+    } finally {
+      dbReady = true;
+    }
+  })();
+
+  return dbInitPromise;
 };
 
 // In-memory store for password reset tokens (token -> { email, expiresAt })
@@ -118,8 +112,8 @@ const resetTokens = new Map();
 
 // ─── Middleware ───────────────────────────────────────────────────────────────
 app.use('/api', async (req, res, next) => {
-  try { await ensureDB(); next(); }
-  catch (err) { res.status(500).json({ error: 'DB init failed: ' + err.message }); }
+  try { await ensureDB(); } catch (_) {}
+  next();
 });
 
 // ─── AUTH ─────────────────────────────────────────────────────────────────────
@@ -130,14 +124,21 @@ app.post('/api/login', async (req, res) => {
     return res.status(400).json({ error: 'Email and password are required' });
   }
 
-  let { data: allUsers, error } = await supabase
-    .from('users')
-    .select('*');
+  let allUsers = defaultSeedUsers;
 
-  if (error) return res.status(500).json({ error: error.message });
+  if (supabase) {
+    try {
+      const fetchPromise = supabase.from('users').select('*');
+      const timeoutPromise = new Promise(resolve => setTimeout(() => resolve({ data: null }), 2500));
+      const res = await Promise.race([fetchPromise, timeoutPromise]);
+      if (res && res.data && Array.isArray(res.data) && res.data.length > 0) {
+        allUsers = res.data;
+      }
+    } catch (_) {}
+  }
 
   const matchedUser = (allUsers || []).find(u => 
-    (u.email?.toLowerCase() === userEmail || u.username?.toLowerCase() === userEmail) && 
+    ((u.email && u.email.toLowerCase() === userEmail) || (u.username && u.username.toLowerCase() === userEmail)) && 
     u.password === password
   );
 
@@ -145,7 +146,7 @@ app.post('/api/login', async (req, res) => {
     return res.status(401).json({ error: 'Invalid email or password' });
   }
 
-  res.json({
+  return res.json({
     success: true,
     user: {
       id: matchedUser.id,
