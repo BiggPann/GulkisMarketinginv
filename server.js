@@ -409,20 +409,18 @@ app.delete('/api/categories/:name', async (req, res) => {
   res.json({ message: 'Category deleted' });
 });
 
-// ─── Static frontend (local dev only) ────────────────────────────────────────
-if (process.env.NODE_ENV !== 'production') {
-  try {
-    const { default: fs } = await import('fs');
-    const distPath = path.join(__dirname, 'dist');
-    if (fs.existsSync(distPath)) {
-      app.use(express.static(distPath));
-      app.get('*', (req, res, next) => {
-        if (req.path.startsWith('/api')) return next();
-        res.sendFile(path.join(distPath, 'index.html'));
-      });
-    }
-  } catch (_) { /* not available in serverless */ }
-}
+// ─── Static frontend ────────────────────────────────────────────────────────
+try {
+  const { default: fs } = await import('fs');
+  const distPath = path.join(__dirname, 'dist');
+  if (fs.existsSync(distPath)) {
+    app.use(express.static(distPath));
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api')) return next();
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+} catch (_) { /* not available in serverless */ }
 
 app.use((err, req, res, next) => {
   console.error(err);
