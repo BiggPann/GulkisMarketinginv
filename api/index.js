@@ -63,11 +63,18 @@ async function seedIfNeeded() {
   if (seeded || !supabase) return;
   seeded = true;
   try {
-    const { data: users } = await supabase.from('users').select('id, email, username').limit(2);
+    const { data: users } = await supabase.from('users').select('id, email, username');
+    const hasArpan = (users || []).some(u => u.email === 'arpanmitra4405@gmail.com' || u.username === 'arpanmitra4405@gmail.com');
+
     if (!users || users.length === 0) {
       await supabase.from('users').insert([
-        { id: Date.now().toString(),       username: 'admin@gulkis.com',  email: 'admin@gulkis.com',  password: 'admin',  role: 'admin'  },
-        { id: (Date.now() + 1).toString(), username: 'viewer@gulkis.com', email: 'viewer@gulkis.com', password: 'viewer', role: 'viewer' },
+        { id: Date.now().toString(),       username: 'arpanmitra4405@gmail.com', email: 'arpanmitra4405@gmail.com', password: 'admin', role: 'admin' },
+        { id: (Date.now() + 1).toString(), username: 'admin@gulkis.com',         email: 'admin@gulkis.com',         password: 'admin', role: 'admin' },
+        { id: (Date.now() + 2).toString(), username: 'viewer@gulkis.com',        email: 'viewer@gulkis.com',        password: 'viewer', role: 'viewer' },
+      ]);
+    } else if (!hasArpan) {
+      await supabase.from('users').insert([
+        { id: Date.now().toString(), username: 'arpanmitra4405@gmail.com', email: 'arpanmitra4405@gmail.com', password: 'admin', role: 'admin' }
       ]);
     }
     const { data: cats } = await supabase.from('categories').select('name').limit(1);
