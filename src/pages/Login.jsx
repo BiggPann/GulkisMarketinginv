@@ -1,27 +1,28 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Lock } from 'lucide-react';
+import { useNavigate, Link } from 'react-router-dom';
+import { Mail, Lock } from 'lucide-react';
 
 export default function Login({ onLogin }) {
-  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const navigate = useNavigate();
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    setError('');
     try {
       const response = await fetch('/api/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password })
+        body: JSON.stringify({ email, username: email, password })
       });
       const data = await response.json();
       if (data.success) {
         onLogin(data.user);
         navigate('/');
       } else {
-        setError(data.error || 'Invalid username or password');
+        setError(data.error || 'Invalid email or password');
       }
     } catch (err) {
       setError('Failed to connect to server');
@@ -74,19 +75,32 @@ export default function Login({ onLogin }) {
           )}
 
           <div className="form-group mb-4">
-            <label className="form-label">Username</label>
+            <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+              <Mail size={14} /> E-mail Address
+            </label>
             <input 
               required 
-              type="text" 
+              type="email" 
               className="form-input" 
-              value={username}
-              onChange={e => setUsername(e.target.value)}
-              placeholder="Enter username"
+              value={email}
+              onChange={e => setEmail(e.target.value)}
+              placeholder="name@example.com"
+              autoComplete="email"
             />
           </div>
 
-          <div className="form-group mb-6">
-            <label className="form-label">Password</label>
+          <div className="form-group mb-4">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+              <label className="form-label" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                <Lock size={14} /> Password
+              </label>
+              <Link 
+                to="/forgot-password" 
+                style={{ fontSize: '0.8125rem', color: 'var(--primary-color)', textDecoration: 'none', fontWeight: 500 }}
+              >
+                Forgot password?
+              </Link>
+            </div>
             <input 
               required 
               type="password" 
@@ -97,7 +111,7 @@ export default function Login({ onLogin }) {
             />
           </div>
 
-          <button type="submit" className="btn btn-primary" style={{ width: '100%', padding: '0.75rem', fontSize: '1rem' }}>
+          <button type="submit" className="btn btn-primary" style={{ width: '100%', padding: '0.75rem', fontSize: '1rem', marginTop: '0.5rem' }}>
             Sign In
           </button>
         </form>

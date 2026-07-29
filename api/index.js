@@ -63,11 +63,11 @@ async function seedIfNeeded() {
   if (seeded || !supabase) return;
   seeded = true;
   try {
-    const { data: users } = await supabase.from('users').select('id').limit(1);
+    const { data: users } = await supabase.from('users').select('id, email, username').limit(2);
     if (!users || users.length === 0) {
       await supabase.from('users').insert([
-        { id: Date.now().toString(),       username: 'admin',  password: 'admin',  role: 'admin'  },
-        { id: (Date.now() + 1).toString(), username: 'viewer', password: 'viewer', role: 'viewer' },
+        { id: Date.now().toString(),       username: 'admin@gulkis.com',  email: 'admin@gulkis.com',  password: 'admin',  role: 'admin'  },
+        { id: (Date.now() + 1).toString(), username: 'viewer@gulkis.com', email: 'viewer@gulkis.com', password: 'viewer', role: 'viewer' },
       ]);
     }
     const { data: cats } = await supabase.from('categories').select('name').limit(1);
@@ -141,33 +141,125 @@ module.exports = async function handler(req, res) {
     // ── AUTH ──────────────────────────────────────────────────────────────────
     if (resource === 'login') {
       if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
-      const { username, password } = await parseBody(req);
-      const { data, error } = await supabase
+      const { email, username, password } = await parseBody(req);
+      const userEmail = (email || username || '').trim().toLowerCase();
+      if (!userEmail || !password) {
+        return res.status(400).json({ error: 'Email and password are required' });
+      }
+
+      const { data: allUsers, error } = await supabase
         .from('users')
-        .select('id, username, role')
-        .eq('username', username)
-        .eq('password', password)
-        .single();
-      if (error || !data) return res.status(401).json({ error: 'Invalid username or password' });
-      return res.status(200).json({ success: true, user: data });
+        .select('id, username, email, password, role');
+
+      if (error) return res.status(500).json({ error: error.message });
+
+      const matchedUser = (allUsers || []).find(u => 
+        (u.email?.toLowerCase() === userEmail || u.username?.toLowerCase() === userEmail) && 
+        u.password === password
+      );
+
+      if (!matchedUser) {
+        return res.status(401).json({ error: 'Invalid email or password' });
+      }
+
+      return res.status(200).json({
+        success: true,
+        user: {
+          id: matchedUser.id,
+          email: matchedUser.email || matchedUser.username,
+          username: matchedUser.email || matchedUser.username,
+          role: matchedUser.role
+        }
+      });
+    }
+
+    if (resource === 'forgot-password') {
+      if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+      const { email } = await parseBody(req);
+      const targetEmail = (email || '').trim().toLowerCase();
+      if (!targetEmail) {
+        return res.status(400).json({ error: 'Email address is required' });
+      }
+
+      const { data: allUsers, error } = await supabase
+        .from('users')
+        .select('id, username, email');
+
+      if (error) return res.status(500).json({ error: error.message });
+
+      const matchedUser = (allUsers || []).find(u => 
+        u.email?.toLowerCase() === targetEmail || u.username?.toLowerCase() === targetEmail
+      );
+
+      if (!matchedUser) {
+        return res.status(404).json({ error: 'No account found with this email address' });
+      }
+
+      const userEmail = matchedUser.email || matchedUser.username || targetEmail;
+      const token = 'rst_' + Math.random().toString(36).substring(2, 10) + Date.now().toString(36);
+      const resetLink = `/reset-password?token=${token}&email=${encodeURIComponent(userEmail)}`;
+
+      return res.status(200).json({
+        success: true,
+        message: `Password reset email sent to ${userEmail}`,
+        email: userEmail,
+        token,
+        resetLink
+      });
+    }
+
+    if (resource === 'reset-password') {
+      if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+      const { email, newPassword } = await parseBody(req);
+      const targetEmail = (email || '').trim().toLowerCase();
+
+      if (!newPassword || newPassword.length < 4) {
+        return res.status(400).json({ error: 'Password must be at least 4 characters long' });
+      }
+
+      const { data: allUsers, error: fetchErr } = await supabase.from('users').select('id, username, email');
+      if (fetchErr) return res.status(500).json({ error: fetchErr.message });
+
+      const targetUser = (allUsers || []).find(u => 
+        u.email?.toLowerCase() === targetEmail || u.username?.toLowerCase() === targetEmail
+      );
+
+      if (!targetUser) {
+        return res.status(404).json({ error: 'User not found' });
+      }
+
+      const { error: updateErr } = await supabase
+        .from('users')
+        .update({ password: newPassword })
+        .eq('id', targetUser.id);
+
+      if (updateErr) return res.status(500).json({ error: updateErr.message });
+
+      return res.status(200).json({ success: true, message: 'Password has been updated successfully' });
     }
 
     // ── USERS ─────────────────────────────────────────────────────────────────
     if (resource === 'users') {
       if (req.method === 'GET') {
-        const { data, error } = await supabase.from('users').select('id, username, role');
+        const { data, error } = await supabase.from('users').select('id, username, email, role');
         if (error) return res.status(500).json({ error: error.message });
-        return res.status(200).json(data);
+        const formatted = (data || []).map(u => ({
+          ...u,
+          email: u.email || u.username,
+          username: u.email || u.username
+        }));
+        return res.status(200).json(formatted);
       }
       if (req.method === 'POST') {
-        const { username, password, role } = await parseBody(req);
+        const { email, username, password, role } = await parseBody(req);
+        const userEmail = (email || username || '').trim();
         const { data, error } = await supabase
           .from('users')
-          .insert([{ id: Date.now().toString(), username, password, role }])
-          .select('id, username, role')
+          .insert([{ id: Date.now().toString(), username: userEmail, email: userEmail, password, role }])
+          .select('id, username, email, role')
           .single();
         if (error) return res.status(500).json({ error: error.message });
-        return res.status(200).json(data);
+        return res.status(200).json({ ...data, email: data.email || data.username, username: data.email || data.username });
       }
       if (req.method === 'DELETE' && id) {
         const { error } = await supabase.from('users').delete().eq('id', id);

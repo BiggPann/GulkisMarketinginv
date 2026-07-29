@@ -5,7 +5,8 @@ import Dashboard from './pages/Dashboard';
 import Inventory from './pages/Inventory';
 import Events from './pages/Events';
 import UsersPage from './pages/Users';
-import Login from './pages/Login';
+import ForgotPassword from './pages/ForgotPassword';
+import ResetPassword from './pages/ResetPassword';
 import logo from './assets/logo.png';
 import './App.css';
 
@@ -61,6 +62,8 @@ function App() {
     <Router>
       <Routes>
         <Route path="/login" element={<Login onLogin={handleLogin} />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="*" element={
           isAuthenticated ? (
             <div className="app-container">
