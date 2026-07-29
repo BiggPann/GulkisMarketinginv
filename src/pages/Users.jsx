@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react';
-import { Shield, ShieldAlert, Trash2, Plus, Mail } from 'lucide-react';
+import { Shield, ShieldAlert, Trash2, Plus, User } from 'lucide-react';
 
 export default function Users() {
   const [users, setUsers] = useState([]);
   const [showAddModal, setShowAddModal] = useState(false);
-  const [newEmail, setNewEmail] = useState('');
+  const [newUsername, setNewUsername] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newRole, setNewRole] = useState('viewer');
   const [error, setError] = useState('');
@@ -39,12 +39,12 @@ export default function Users() {
       const res = await fetch('/api/users', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: newEmail, username: newEmail, password: newPassword, role: newRole })
+        body: JSON.stringify({ username: newUsername, password: newPassword, role: newRole })
       });
       const data = await res.json();
       if (res.ok) {
         setShowAddModal(false);
-        setNewEmail('');
+        setNewUsername('');
         setNewPassword('');
         setNewRole('viewer');
         setError('');
@@ -74,7 +74,7 @@ export default function Users() {
           <thead>
             <tr>
               <th>User ID</th>
-              <th>E-mail Address</th>
+              <th>Username</th>
               <th>Role</th>
               <th style={{ width: '100px' }}>Actions</th>
             </tr>
@@ -85,8 +85,8 @@ export default function Users() {
                 <td><span className="text-secondary" style={{ fontSize: '0.75rem' }}>{user.id}</span></td>
                 <td>
                   <div className="flex items-center gap-2">
-                    <Mail size={16} className="text-secondary" />
-                    <span style={{ fontWeight: 500 }}>{user.email || user.username}</span>
+                    <User size={16} className="text-secondary" />
+                    <span style={{ fontWeight: 500 }}>{user.username}</span>
                   </div>
                 </td>
                 <td>
@@ -101,7 +101,7 @@ export default function Users() {
                   )}
                 </td>
                 <td>
-                  {user.email !== 'admin@gulkis.com' && user.username !== 'admin' && (
+                  {user.username !== 'admin' && (
                     <button className="btn btn-danger" style={{ padding: '0.35rem 0.5rem' }} onClick={() => handleDelete(user.id)} title="Delete user">
                       <Trash2 size={16} />
                     </button>
@@ -134,12 +134,12 @@ export default function Users() {
                 </div>
               )}
               <div className="form-group mb-4">
-                <label className="form-label">E-mail Address</label>
-                <input required type="email" className="form-input" value={newEmail} onChange={e => setNewEmail(e.target.value)} placeholder="name@example.com" />
+                <label className="form-label">Username</label>
+                <input required type="text" className="form-input" value={newUsername} onChange={e => setNewUsername(e.target.value)} />
               </div>
               <div className="form-group mb-4">
                 <label className="form-label">Password</label>
-                <input required type="password" className="form-input" value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="Enter password" />
+                <input required type="password" className="form-input" value={newPassword} onChange={e => setNewPassword(e.target.value)} />
               </div>
               <div className="form-group mb-6">
                 <label className="form-label">Role</label>
