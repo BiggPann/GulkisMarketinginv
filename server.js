@@ -1,8 +1,11 @@
+import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import { createClient } from '@supabase/supabase-js';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import nodemailer from 'nodemailer';
+import crypto from 'crypto';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -22,6 +25,21 @@ if (!SUPABASE_URL || !SUPABASE_KEY) {
 }
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+
+function getTransporter() {
+  if (process.env.SMTP_HOST && process.env.SMTP_USER) {
+    return nodemailer.createTransport({
+      host: process.env.SMTP_HOST,
+      port: Number(process.env.SMTP_PORT) || 587,
+      secure: process.env.SMTP_SECURE === 'true',
+      auth: {
+        user: process.env.SMTP_USER,
+        pass: process.env.SMTP_PASS,
+      },
+    });
+  }
+  return null;
+}
 
 function parseJSONSafely(val) {
   if (!val) return [];
@@ -72,27 +90,43 @@ const ensureDB = async () => {
     )`,
     `CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
-      username TEXT UNIQUE,
+      email TEXT UNIQUE,
       password TEXT,
-      role TEXT
+      role TEXT,
+      reset_token TEXT,
+      reset_token_expiry TEXT
     )`,
     `CREATE TABLE IF NOT EXISTS categories (
       name TEXT PRIMARY KEY
     )`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS reset_token TEXT`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS reset_token_expiry TEXT`,
   ];
 
   for (const sql of tables) {
-    const { error } = await supabase.rpc('exec_sql', { query: sql }).catch(() => ({ error: 'rpc not available' }));
-    // If rpc not available we rely on tables already existing in Supabase dashboard
+    try {
+      await supabase.rpc('exec_sql', { query: sql });
+    } catch (_) {
+      // If rpc not available we rely on tables already existing in Supabase dashboard
+    }
   }
 
   // Seed default users
-  const { data: users } = await supabase.from('users').select('id').limit(1);
+  const { data: users } = await supabase.from('users').select('id, email, username').limit(2);
   if (!users || users.length === 0) {
     await supabase.from('users').insert([
-      { id: Date.now().toString(),       username: 'admin',  password: 'admin',  role: 'admin'  },
-      { id: (Date.now()+1).toString(),   username: 'viewer', password: 'viewer', role: 'viewer' },
+      { id: Date.now().toString(),       email: 'admin@gulkis.com',  password: 'admin',  role: 'admin'  },
+      { id: (Date.now()+1).toString(),   email: 'viewer@gulkis.com', password: 'viewer', role: 'viewer' },
     ]);
+  } else {
+    // Migrate existing admin/viewer rows if email is null
+    for (const u of users) {
+      if (!u.email && u.username) {
+        const email = u.username.includes('@') ? u.username : `${u.username}@gulkis.com`;
+        await supabase.from('users').update({ email }).eq('id', u.id);
+      }
+    }
   }
 
   // Seed default categories
@@ -114,28 +148,133 @@ app.use('/api', async (req, res, next) => {
 
 // ─── AUTH ─────────────────────────────────────────────────────────────────────
 app.post('/api/login', async (req, res) => {
-  const { username, password } = req.body;
+  const { email, password } = req.body;
+  if (!email || !password) {
+    return res.status(400).json({ error: 'Email and password are required' });
+  }
+  const cleanEmail = email.trim().toLowerCase();
   const { data, error } = await supabase
     .from('users')
-    .select('id, username, role')
-    .eq('username', username)
+    .select('id, email, role')
+    .ilike('email', cleanEmail)
     .eq('password', password)
     .single();
-  if (error || !data) return res.status(401).json({ error: 'Invalid username or password' });
+  if (error || !data) return res.status(401).json({ error: 'Invalid email or password' });
   res.json({ success: true, user: data });
+});
+
+app.post('/api/forgot-password', async (req, res) => {
+  const { email } = req.body;
+  if (!email) {
+    return res.status(400).json({ error: 'Email is required' });
+  }
+  const cleanEmail = email.trim().toLowerCase();
+
+  const { data: user, error } = await supabase
+    .from('users')
+    .select('id, email')
+    .ilike('email', cleanEmail)
+    .single();
+
+  if (error || !user) {
+    return res.json({ success: true, message: 'If an account with that email exists, a password reset link has been sent.' });
+  }
+
+  const token = crypto.randomBytes(32).toString('hex');
+  const expiry = new Date(Date.now() + 3600000).toISOString();
+
+  const { error: updateError } = await supabase
+    .from('users')
+    .update({ reset_token: token, reset_token_expiry: expiry })
+    .eq('id', user.id);
+
+  if (updateError) {
+    return res.status(500).json({ error: 'Failed to create password reset token' });
+  }
+
+  const origin = req.headers.origin || req.headers.referer || `http://localhost:${PORT}`;
+  const resetUrl = `${origin.replace(/\/$/, '')}/reset-password?token=${token}`;
+
+  const transporter = getTransporter();
+  let emailSent = false;
+  if (transporter) {
+    try {
+      await transporter.sendMail({
+        from: process.env.SMTP_FROM || '"Gulkis Marketing System" <no-reply@gulkis.com>',
+        to: user.email,
+        subject: 'Password Reset Request',
+        html: `
+          <div style="font-family: Arial, sans-serif; max-width: 500px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
+            <h2 style="color: #1e293b; margin-top: 0;">Password Reset</h2>
+            <p style="color: #475569;">You requested a password reset for your account (${user.email}).</p>
+            <p style="color: #475569;">Click the button below to reset your password. This link expires in 1 hour.</p>
+            <a href="${resetUrl}" style="display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 6px; font-weight: bold; margin: 16px 0;">Reset Password</a>
+            <p style="color: #94a3b8; font-size: 12px;">If you didn't request this, you can safely ignore this email.</p>
+          </div>
+        `
+      });
+      emailSent = true;
+    } catch (mailErr) {
+      console.error('Failed to send email via SMTP:', mailErr.message);
+    }
+  }
+
+  console.log(`[PASSWORD RESET LINK for ${user.email}]: ${resetUrl}`);
+
+  res.json({
+    success: true,
+    message: 'If an account with that email exists, a password reset link has been sent.',
+    resetUrl: !emailSent ? resetUrl : undefined
+  });
+});
+
+app.post('/api/reset-password', async (req, res) => {
+  const { token, newPassword } = req.body;
+  if (!token || !newPassword) {
+    return res.status(400).json({ error: 'Token and new password are required' });
+  }
+
+  const { data: user, error } = await supabase
+    .from('users')
+    .select('id, email, reset_token_expiry')
+    .eq('reset_token', token)
+    .single();
+
+  if (error || !user) {
+    return res.status(400).json({ error: 'Invalid or expired password reset token' });
+  }
+
+  if (new Date(user.reset_token_expiry) < new Date()) {
+    return res.status(400).json({ error: 'Password reset token has expired. Please request a new one.' });
+  }
+
+  const { error: updateError } = await supabase
+    .from('users')
+    .update({ password: newPassword, reset_token: null, reset_token_expiry: null })
+    .eq('id', user.id);
+
+  if (updateError) {
+    return res.status(500).json({ error: 'Failed to reset password' });
+  }
+
+  res.json({ success: true, message: 'Password reset successfully! You can now log in with your new password.' });
 });
 
 // ─── USERS ────────────────────────────────────────────────────────────────────
 app.get('/api/users', async (req, res) => {
-  const { data, error } = await supabase.from('users').select('id, username, role');
+  const { data, error } = await supabase.from('users').select('id, email, role');
   if (error) return res.status(500).json({ error: error.message });
   res.json(data);
 });
 
 app.post('/api/users', async (req, res) => {
-  const { username, password, role } = req.body;
+  const { email, password, role } = req.body;
+  if (!email || !password) {
+    return res.status(400).json({ error: 'Email and password are required' });
+  }
+  const cleanEmail = email.trim().toLowerCase();
   const id = Date.now().toString();
-  const { data, error } = await supabase.from('users').insert([{ id, username, password, role }]).select('id, username, role').single();
+  const { data, error } = await supabase.from('users').insert([{ id, email: cleanEmail, password, role: role || 'viewer' }]).select('id, email, role').single();
   if (error) return res.status(500).json({ error: error.message });
   res.json(data);
 });

@@ -1,25 +1,41 @@
 import { useState, useEffect } from 'react';
-import { Shield, ShieldAlert, Trash2, Plus, User } from 'lucide-react';
+import { Shield, ShieldAlert, Trash2, Plus, Mail } from 'lucide-react';
 
 export default function Users() {
   const [users, setUsers] = useState([]);
+  const [fetchError, setFetchError] = useState('');
   const [showAddModal, setShowAddModal] = useState(false);
-  const [newUsername, setNewUsername] = useState('');
+  const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newRole, setNewRole] = useState('viewer');
   const [error, setError] = useState('');
+  const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
     fetchUsers();
   }, []);
 
   const fetchUsers = async () => {
+    setIsLoading(true);
+    setFetchError('');
     try {
       const res = await fetch('/api/users');
       const data = await res.json();
-      setUsers(data);
+      if (!res.ok) {
+        setFetchError(data.error || 'Failed to load users');
+        setUsers([]);
+      } else if (!Array.isArray(data)) {
+        setFetchError('Unexpected response from server. The "email" column may not exist yet in your database — run the migration SQL in Supabase.');
+        setUsers([]);
+      } else {
+        setUsers(data);
+      }
     } catch (err) {
       console.error(err);
+      setFetchError('Could not connect to server. Is it running?');
+      setUsers([]);
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -39,18 +55,18 @@ export default function Users() {
       const res = await fetch('/api/users', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: newUsername, password: newPassword, role: newRole })
+        body: JSON.stringify({ email: newEmail, password: newPassword, role: newRole })
       });
       const data = await res.json();
       if (res.ok) {
         setShowAddModal(false);
-        setNewUsername('');
+        setNewEmail('');
         setNewPassword('');
         setNewRole('viewer');
         setError('');
         fetchUsers();
       } else {
-        setError(data.error);
+        setError(data.error || 'Failed to add user');
       }
     } catch (err) {
       setError('Failed to add user');
@@ -69,12 +85,36 @@ export default function Users() {
         </button>
       </div>
 
+      {fetchError && (
+        <div style={{
+          background: 'rgba(239, 68, 68, 0.1)',
+          color: '#ef4444',
+          border: '1px solid rgba(239, 68, 68, 0.25)',
+          borderRadius: 'var(--radius-md)',
+          padding: '1rem 1.25rem',
+          marginBottom: '1.5rem',
+          fontSize: '0.9rem',
+          lineHeight: '1.6'
+        }}>
+          <strong>⚠ Could not load users:</strong> {fetchError}
+          {fetchError.includes('migration') && (
+            <div style={{ marginTop: '0.75rem', padding: '0.75rem', background: 'rgba(0,0,0,0.15)', borderRadius: 'var(--radius-sm)', fontFamily: 'monospace', fontSize: '0.8rem', whiteSpace: 'pre-wrap' }}>
+{`-- Run this in Supabase SQL Editor:
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT UNIQUE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS reset_token TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS reset_token_expiry TEXT;
+UPDATE users SET email = username || '@gulkis.com' WHERE email IS NULL;`}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="table-container">
         <table className="table">
           <thead>
             <tr>
               <th>User ID</th>
-              <th>Username</th>
+              <th>Email</th>
               <th>Role</th>
               <th style={{ width: '100px' }}>Actions</th>
             </tr>
@@ -85,8 +125,8 @@ export default function Users() {
                 <td><span className="text-secondary" style={{ fontSize: '0.75rem' }}>{user.id}</span></td>
                 <td>
                   <div className="flex items-center gap-2">
-                    <User size={16} className="text-secondary" />
-                    <span style={{ fontWeight: 500 }}>{user.username}</span>
+                    <Mail size={16} className="text-secondary" />
+                    <span style={{ fontWeight: 500 }}>{user.email || 'N/A'}</span>
                   </div>
                 </td>
                 <td>
@@ -101,7 +141,7 @@ export default function Users() {
                   )}
                 </td>
                 <td>
-                  {user.username !== 'admin' && (
+                  {user.email !== 'admin@gulkis.com' && (
                     <button className="btn btn-danger" style={{ padding: '0.35rem 0.5rem' }} onClick={() => handleDelete(user.id)} title="Delete user">
                       <Trash2 size={16} />
                     </button>
@@ -109,10 +149,17 @@ export default function Users() {
                 </td>
               </tr>
             ))}
-            {users.length === 0 && (
+            {isLoading && (
               <tr>
                 <td colSpan="4" style={{ textAlign: 'center', padding: '2rem' }} className="text-secondary">
                   Loading users...
+                </td>
+              </tr>
+            )}
+            {!isLoading && !fetchError && users.length === 0 && (
+              <tr>
+                <td colSpan="4" style={{ textAlign: 'center', padding: '2rem' }} className="text-secondary">
+                  No users found.
                 </td>
               </tr>
             )}
@@ -134,12 +181,12 @@ export default function Users() {
                 </div>
               )}
               <div className="form-group mb-4">
-                <label className="form-label">Username</label>
-                <input required type="text" className="form-input" value={newUsername} onChange={e => setNewUsername(e.target.value)} />
+                <label className="form-label">Email Address</label>
+                <input required type="email" placeholder="user@gulkis.com" className="form-input" value={newEmail} onChange={e => setNewEmail(e.target.value)} />
               </div>
               <div className="form-group mb-4">
                 <label className="form-label">Password</label>
-                <input required type="password" className="form-input" value={newPassword} onChange={e => setNewPassword(e.target.value)} />
+                <input required type="password" placeholder="Enter password" className="form-input" value={newPassword} onChange={e => setNewPassword(e.target.value)} />
               </div>
               <div className="form-group mb-6">
                 <label className="form-label">Role</label>
