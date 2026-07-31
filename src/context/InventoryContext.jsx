@@ -17,7 +17,7 @@ export function InventoryProvider({ children }) {
           fetch('/api/events'),
           fetch('/api/categories')
         ]);
-        
+
         if (itemsRes.ok && eventsRes.ok && categoriesRes.ok) {
           const fetchedItems = await itemsRes.json();
           const fetchedEvents = await eventsRes.json();
@@ -34,12 +34,10 @@ export function InventoryProvider({ children }) {
         setLoading(false);
       }
     };
-    
+
     fetchData();
-    
-    // Optional: basic polling for "real-time" feel without WebSockets
-    const intervalId = setInterval(fetchData, 5000);
-    return () => clearInterval(intervalId);
+    // No polling — data refreshes automatically after every add/edit/delete.
+    // Polling was generating hundreds of thousands of Supabase egress calls/month.
   }, []);
 
   const addItem = async (item) => {

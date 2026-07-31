@@ -296,6 +296,10 @@ module.exports = async function handler(req, res) {
         const { data: rawEvents, error } = await supabase.from('events').select('*');
         if (error) return res.status(500).json({ error: error.message });
 
+        // ── Prefetch all items once to avoid N+1 queries ──────────────────────
+        const { data: allItems } = await supabase.from('items').select('id, category, quantity');
+        const itemMap = Object.fromEntries((allItems || []).map(i => [i.id, i]));
+
         for (const event of rawEvents) {
           const hDate = event.holdToDate;
           const tDate = event.toDate;
@@ -310,15 +314,16 @@ module.exports = async function handler(req, res) {
             let newDeployed = [];
 
             for (const di of deployed) {
-              const { data: itemData } = await supabase.from('items').select('category').eq('id', di.itemId).single();
+              const itemData = itemMap[di.itemId];
               if (
                 itemData &&
                 (itemData.category === 'Gifts and Giveaways' ||
                  itemData.category === 'Promotional Merchandise')
               ) {
-                const { data: cur } = await supabase.from('items').select('quantity').eq('id', di.itemId).single();
-                const newQty = Math.max(0, (cur ? cur.quantity || 0 : 0) - di.quantity);
+                const newQty = Math.max(0, (itemData.quantity || 0) - di.quantity);
                 await supabase.from('items').update({ quantity: newQty }).eq('id', di.itemId);
+                // Update our local map so subsequent iterations see the updated qty
+                itemMap[di.itemId] = { ...itemData, quantity: newQty };
                 consumed.push({ ...di, consumedDate: today });
                 changed = true;
               } else {
