@@ -135,6 +135,11 @@ module.exports = async function handler(req, res) {
   const resource = parts[0]; // items | events | categories | users | login | forgot-password | reset-password
   const id = parts[1] ? decodeURIComponent(parts[1]) : null;
 
+  // Enable Vercel Edge CDN caching for GET requests to offload Fast Origin Transfer to Fast Data Transfer
+  if (req.method === 'GET') {
+    res.setHeader('Cache-Control', 's-maxage=15, stale-while-revalidate=60');
+  }
+
   try {
     // ── HEALTH ────────────────────────────────────────────────────────────────
     if (!resource || resource === 'health') {
