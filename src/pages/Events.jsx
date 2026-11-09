@@ -46,7 +46,15 @@ export default function Events({ userRole }) {
   const handleOpenModal = (event = null) => {
     if (event) {
       setEditingEvent(event);
-      setFormData({ type: event.type || 'Events and Activation', name: event.name, fromDate: event.fromDate, toDate: event.toDate, holdFromDate: event.holdFromDate, holdToDate: event.holdToDate, location: event.location });
+      setFormData({ 
+        type: event.type || 'Events and Activation', 
+        name: event.name || '', 
+        fromDate: event.fromDate || '', 
+        toDate: event.toDate || '', 
+        holdFromDate: event.holdFromDate || '', 
+        holdToDate: event.holdToDate || '', 
+        location: event.location || '' 
+      });
     } else {
       setEditingEvent(null);
       setFormData({ type: 'Events and Activation', name: '', fromDate: '', toDate: '', holdFromDate: '', holdToDate: '', location: '' });
@@ -58,10 +66,17 @@ export default function Events({ userRole }) {
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    const eventPayload = {
+      ...formData,
+      fromDate: formData.type === 'Sales Promotion' ? '' : formData.fromDate,
+      toDate: formData.type === 'Sales Promotion' ? '' : formData.toDate,
+      holdFromDate: formData.type === 'Sales Promotion' ? '' : formData.holdFromDate,
+      holdToDate: formData.type === 'Sales Promotion' ? '' : formData.holdToDate,
+    };
     if (editingEvent) {
-      updateEvent({ ...editingEvent, ...formData });
+      updateEvent({ ...editingEvent, ...eventPayload });
     } else {
-      addEvent({ ...formData, deployedItems: [], consumedItems: [] });
+      addEvent({ ...eventPayload, deployedItems: [], consumedItems: [] });
     }
     handleCloseModal();
     setFormData({ type: 'Events and Activation', name: '', fromDate: '', toDate: '', holdFromDate: '', holdToDate: '', location: '' });
@@ -175,7 +190,7 @@ export default function Events({ userRole }) {
             <div key={event.id} className="card flex" style={{ flexDirection: 'column' }}>
               <div className="flex justify-between items-start mb-4">
                 <h3 style={{ margin: 0 }}>
-                  {event.type === 'Sales Promotion' ? `${event.name} - ${event.location} (${event.fromDate})` : event.name}
+                  {event.type === 'Sales Promotion' ? `${event.name} - ${event.location}` : event.name}
                   <div style={{ fontSize: '0.75rem', marginTop: '0.25rem' }}>
                     <span className={event.type === 'Sales Promotion' ? 'badge badge-pos' : 'badge badge-event-assets'}>
                       {event.type || 'Events and Activation'}
@@ -206,14 +221,10 @@ export default function Events({ userRole }) {
                   )}
                 </div>
               </div>
-              <div className="flex items-center gap-2 mb-2 text-secondary" style={{ fontSize: '0.875rem' }}>
-                <CalendarDays size={16} /> 
-                {event.fromDate || '?'} to {event.toDate || '?'}
-              </div>
-              {event.type === 'Sales Promotion' && (
-                <div className="flex items-center gap-2 mb-2 text-secondary" style={{ fontSize: '0.875rem', color: 'var(--accent-marketing)' }}>
-                  <PackagePlus size={16} /> 
-                  Hold: {event.holdFromDate || '?'} to {event.holdToDate || '?'}
+              {event.type !== 'Sales Promotion' && (
+                <div className="flex items-center gap-2 mb-2 text-secondary" style={{ fontSize: '0.875rem' }}>
+                  <CalendarDays size={16} /> 
+                  {event.fromDate || '?'} to {event.toDate || '?'}
                 </div>
               )}
               <div className="flex items-center gap-2 mb-4 text-secondary" style={{ fontSize: '0.875rem' }}>
@@ -332,28 +343,16 @@ export default function Events({ userRole }) {
                 <input required type="text" className="form-input" value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} />
               </div>
               
-              <div className="grid grid-cols-2 gap-4">
-                <div className="form-group">
-                  <label className="form-label">Event Start Date</label>
-                  <input required type="date" className="form-input" value={formData.fromDate} onChange={e => setFormData({...formData, fromDate: e.target.value})} />
-                </div>
-                
-                <div className="form-group">
-                  <label className="form-label">Event End Date</label>
-                  <input required type="date" className="form-input" value={formData.toDate} onChange={e => setFormData({...formData, toDate: e.target.value})} />
-                </div>
-              </div>
-
-              {formData.type === 'Sales Promotion' && (
+              {formData.type !== 'Sales Promotion' && (
                 <div className="grid grid-cols-2 gap-4">
                   <div className="form-group">
-                    <label className="form-label" style={{ color: 'var(--accent-marketing)' }}>Hold Start Date</label>
-                    <input required type="date" className="form-input" value={formData.holdFromDate} onChange={e => setFormData({...formData, holdFromDate: e.target.value})} />
+                    <label className="form-label">Event Start Date</label>
+                    <input required type="date" className="form-input" value={formData.fromDate} onChange={e => setFormData({...formData, fromDate: e.target.value})} />
                   </div>
                   
                   <div className="form-group">
-                    <label className="form-label" style={{ color: 'var(--accent-marketing)' }}>Hold End Date</label>
-                    <input required type="date" className="form-input" value={formData.holdToDate} onChange={e => setFormData({...formData, holdToDate: e.target.value})} />
+                    <label className="form-label">Event End Date</label>
+                    <input required type="date" className="form-input" value={formData.toDate} onChange={e => setFormData({...formData, toDate: e.target.value})} />
                   </div>
                 </div>
               )}

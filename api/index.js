@@ -308,9 +308,10 @@ module.exports = async function handler(req, res) {
         for (const event of rawEvents) {
           const hDate = event.holdToDate;
           const tDate = event.toDate;
+          const isSales = event.type === 'Sales Promotion' || event.type === 'Sales';
           const shouldDeduct =
-            (event.type === 'Sales' && hDate && hDate < today) ||
-            (event.type !== 'Sales' && tDate && tDate < today);
+            (isSales && hDate && hDate < today) ||
+            (!isSales && tDate && tDate < today);
 
           if (shouldDeduct) {
             let deployed = parseJSONSafely(event.deployedItems);

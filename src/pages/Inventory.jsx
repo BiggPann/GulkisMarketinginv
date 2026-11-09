@@ -381,7 +381,9 @@ export default function Inventory({ userRole }) {
                         <span className="badge badge-event-assets">{di.quantity} {onHoldModalItem.unit}</span>
                       </div>
                       <div style={{ fontSize: '0.875rem', color: 'var(--text-secondary)' }}>
-                        {event.date} • {event.location}
+                        {event.type === 'Sales Promotion' 
+                          ? event.location 
+                          : `${event.fromDate ? `${event.fromDate} to ${event.toDate} • ` : ''}${event.location}`}
                       </div>
                     </div>
                   );
